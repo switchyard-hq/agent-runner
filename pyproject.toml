@@ -1,0 +1,89 @@
+[project]
+name = "agent-runner"
+version = "0.1.0"
+description = "Runs a team of AI agents on long jobs that survive a crash, with read-only tools and hard limits"
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "fastapi>=0.170.1",
+    "httpx>=0.29.0",
+    "langgraph>=1.3.6",
+    "langgraph-checkpoint-postgres>=3.3.1",
+    "langsmith>=0.18.4",
+    "prometheus-client>=0.24",
+    "psycopg[binary,pool]>=3.3.11",
+    "pydantic>=2.14.4",
+    "pyyaml>=6.0.5",
+    "uvicorn>=0.58.0",
+    "yoyo-migrations>=9.0.0",
+]
+
+[dependency-groups]
+dev = [
+    "coverage>=7.6",
+    "mypy>=1.13",
+    "pytest>=8.3",
+    "ruff>=0.8",
+    "testcontainers>=4.16.0",
+    "types-pyyaml>=6.0.12.20261226",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/agent_runner"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["ALL"]
+ignore = [
+  "CPY001", # the LICENSE file covers the repo
+  "COM812", # clashes with the formatter
+  "D203",   # clashes with D211
+  "D213",   # clashes with D212
+  "D107",   # the class docstring covers its constructor
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = [
+  "D",       # a test's name says what it checks
+  "INP001",  # tests are not a package
+  "PLR2004", # expected values are clearer inline
+  "S101",    # pytest asserts
+  "S105",    # made-up secrets
+]
+"scripts/**" = ["INP001"]  # scripts are not a package
+
+[tool.ruff.lint.mccabe]
+max-complexity = 10
+
+[tool.ruff.lint.pylint]
+max-statements = 40
+
+[tool.mypy]
+strict = true
+files = ["src", "tests", "scripts"]
+mypy_path = ["tests/e2e"]
+
+[[tool.mypy.overrides]]
+module = ["yoyo"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "--strict-markers"
+pythonpath = ["tests/e2e"]
+
+[tool.coverage.run]
+source = ["agent_runner"]
+branch = true
+relative_files = true
+
+[tool.coverage.report]
+fail_under = 80
