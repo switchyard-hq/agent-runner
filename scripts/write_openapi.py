@@ -5,7 +5,9 @@ from pathlib import Path
 from unittest.mock import Mock
 
 from agent_runner.infra.rest import create_app
+from agent_runner.infra.rest_approvals import add_approval_routes
 
 app = create_app(Mock(), Mock(), "", [])
+add_approval_routes(app, Mock(), Mock())
 description = json.dumps(app.openapi(), indent=2, ensure_ascii=False) + "\n"
 Path("api/openapi/agent-runner.json").write_text(description, encoding="utf-8", newline="\n")

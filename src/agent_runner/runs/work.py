@@ -27,6 +27,8 @@ class HeldRun:
     goal: str
     model: str
     pickups: int
+    create_ticket: bool
+    approved_ticket: Ticket | None  # what a person approved: only creating it is left
 
 
 class HoldLostError(Exception):
@@ -48,8 +50,16 @@ class Queue(Protocol):
         """Keep the run for longer; False once the hold is lost."""
         ...
 
-    def succeed(self, run: HeldRun, ticket: Ticket) -> None:
+    def succeed(self, run: HeldRun, ticket: Ticket, ticket_url: str | None = None) -> None:
         """End the run with its result."""
+        ...
+
+    def ask_approval(self, run: HeldRun, ticket: Ticket, seconds: float) -> None:
+        """Put the run aside until a person decides about its ticket, for at most this long."""
+        ...
+
+    def expire_approvals(self) -> int:
+        """End the runs nobody decided about in time; return how many."""
         ...
 
     def fail(self, run: HeldRun, reason: Reason) -> None:
@@ -73,19 +83,38 @@ class Job(Protocol):
         ...
 
 
+class TicketSystem(Protocol):
+    """Where approved tickets go."""
+
+    def create(self, run_id: UUID, ticket: Ticket) -> str | None:
+        """Create the ticket, once per run however often it is called; return its address if it has one."""
+        ...
+
+
+@dataclass(frozen=True, slots=True)
+class Patience:
+    """How long things may take, and how often they are tried."""
+
+    hold_seconds: float
+    retry_seconds: float
+    pickups: int
+    approval_seconds: float
+
+
 class WorkOnRuns:
     """The worker's use case."""
 
-    def __init__(self, queue: Queue, job: Job, hold_seconds: float, retry_seconds: float, pickups: int) -> None:
+    def __init__(self, queue: Queue, job: Job, tickets: TicketSystem | None, patience: Patience) -> None:
         self._queue = queue
         self._job = job
-        self._hold_seconds = hold_seconds
-        self._retry_seconds = retry_seconds
-        self._pickups = pickups
+        self._tickets = tickets
+        self._patience = patience
 
     def work_on_next(self) -> bool:
         """Work on one run until it ends or has to wait; False if there was none."""
-        run = self._queue.claim(self._hold_seconds)
+        if expired := self._queue.expire_approvals():
+            _LOG.info("approvals expired", extra={"runs": expired})
+        run = self._queue.claim(self._patience.hold_seconds)
         if run is None:
             return False
         named = {"run_id": str(run.id)}
@@ -100,15 +129,15 @@ class WorkOnRuns:
 
     def _work_on(self, run: HeldRun) -> None:
         named = {"run_id": str(run.id)}
-        if run.pickups > self._pickups:
+        if run.pickups > self._patience.pickups:
             self._fail(run, Reason.PICKUP_LIMIT)
             return
         try:
-            ticket = self._job.work(run)
+            self._advance(run)
         except RunFailedError as error:
             self._fail(run, error.reason)
         except UnavailableError as error:
-            wait = max(error.retry_after_seconds, self._retry_seconds * 2 ** (run.pickups - 1))
+            wait = max(error.retry_after_seconds, self._patience.retry_seconds * 2 ** (run.pickups - 1))
             _LOG.warning("run waits", extra=named, exc_info=error)
             self._queue.hand_back(run, wait, count_pickup=True)
         except StoppingError:
@@ -118,6 +147,21 @@ class WorkOnRuns:
         except Exception:  # noqa: BLE001 - unforeseen, so it may happen each time: end the run, do not repeat it
             _LOG.exception("run broke", extra=named)
             self._fail(run, Reason.INTERNAL_ERROR)
+
+    def _advance(self, run: HeldRun) -> None:
+        """Have the ticket drafted, or created once a person has approved it. No agent takes part in the second."""
+        named = {"run_id": str(run.id)}
+        if run.approved_ticket:
+            if self._tickets is None:  # the address was taken away since
+                raise UnavailableError
+            address = self._tickets.create(run.id, run.approved_ticket)
+            self._queue.succeed(run, run.approved_ticket, address)
+            _LOG.info("ticket created", extra=named)
+            return
+        ticket = self._job.work(run)
+        if run.create_ticket:
+            self._queue.ask_approval(run, ticket, self._patience.approval_seconds)
+            _LOG.info("run waits for approval", extra=named)
         else:
             self._queue.succeed(run, ticket)
             _LOG.info("run succeeded", extra=named)
@@ -132,9 +176,9 @@ class WorkOnRuns:
         done = Event()
 
         def beat() -> None:
-            while not done.wait(self._hold_seconds / _BEATS_PER_HOLD):
+            while not done.wait(self._patience.hold_seconds / _BEATS_PER_HOLD):
                 try:
-                    if not self._queue.extend(run, self._hold_seconds):
+                    if not self._queue.extend(run, self._patience.hold_seconds):
                         return
                 except UnavailableError:
                     _LOG.warning("hold not extended", extra={"run_id": str(run.id)})

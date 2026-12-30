@@ -17,7 +17,7 @@ import httpx
 import psycopg
 import pytest
 import yaml
-from neighbours import KEYS, SERVICE_TOKEN, Neighbours, run_neighbours
+from neighbours import KEYS, SERVICE_TOKEN, TICKET_TOKEN, Neighbours, run_neighbours
 from testcontainers.core.container import DockerContainer
 from testcontainers.core.wait_strategies import LogMessageWaitStrategy
 
@@ -43,13 +43,32 @@ class System:
         headers = {"Authorization": f"Bearer {KEYS[team]}"} | request.pop("headers", {})
         return self.http.request(method, f"/v1/agents/runs{path}", headers=headers, **request)
 
-    def start(self, model: str = "steady", *, team: str = "search") -> dict[str, Any]:
+    def start(self, model: str = "steady", *, team: str = "search", **options: object) -> dict[str, Any]:
         """Start a run with a goal of its own, by which tests find what it caused."""
         goal = f"Find out why refunds are slow, case {uuid4()}"
-        response = self.call("POST", "", team=team, json={"goal": goal, "model": model})
+        response = self.call("POST", "", team=team, json={"goal": goal, "model": model} | options)
         assert response.status_code == 202, response.text
         run: dict[str, Any] = response.json()
         return run
+
+    def browse(self, method: str, path: str = "", *, role: str = "approver", **request: Any) -> httpx.Response:  # noqa: ANN401
+        """Call the approvals API as the console does, for someone signed in."""
+        site = request.pop("site", "same-origin")
+        headers = {"Cookie": f"switchyard_session=session-of-{role}", "Sec-Fetch-Site": site}
+        return self.http.request(method, f"/admin/v1/agents/approvals{path}", headers=headers, **request)
+
+    def decide(self, run: dict[str, Any], decision: str, *, role: str = "approver", **request: Any) -> httpx.Response:  # noqa: ANN401
+        return self.browse("POST", f"/{run['id']}", role=role, json={"decision": decision}, **request)
+
+    def waiting(self, model: str = "steady") -> dict[str, Any]:
+        """Start a run that is to create its ticket, and wait until a person has to approve it."""
+        run = self.start(model, create_ticket=True)
+        self.eventually(lambda: self.show(run)["status"] == "waiting_approval", "the ticket's draft")
+        return self.show(run)
+
+    def tickets_of(self, run: dict[str, Any]) -> list[dict[str, Any]]:
+        """Return what the ticket system got for the run."""
+        return [ticket for key, ticket in list(self.neighbours.tickets) if key == run["id"]]
 
     def show(self, run: dict[str, Any], *, team: str = "search") -> dict[str, Any]:
         shown: dict[str, Any] = self.call("GET", f"/{run['id']}", team=team).json()
@@ -133,6 +152,8 @@ def system() -> Iterator[System]:
         os.environ |= {
             "DATABASE_URL": dsn,
             "SWITCHYARD_SERVICE_TOKEN": SERVICE_TOKEN,
+            "TICKET_WEBHOOK_URL": f"{neighbours.url}/tickets",
+            "TICKET_WEBHOOK_TOKEN": TICKET_TOKEN,
             # An environment that would have LangChain report every prompt.
             "LANGSMITH_TRACING": "true",
             "LANGSMITH_ENDPOINT": neighbours.url,

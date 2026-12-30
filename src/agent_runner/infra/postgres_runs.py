@@ -1,8 +1,9 @@
 """Runs in PostgreSQL: their records, their queue, their steps, and the migrations."""
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
+from datetime import datetime
 from importlib.resources import as_file, files
 from time import sleep
 from typing import Any
@@ -15,8 +16,9 @@ from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 from yoyo import get_backend, read_migrations
 
+from agent_runner.runs.approve import Approver, NoSuchRunError, NotWaitingError, WaitingTicket
 from agent_runner.runs.manage import NewRun, TooManyRunsError
-from agent_runner.runs.run import Reason, Run, RunFailedError, Source, Status, Step, Ticket
+from agent_runner.runs.run import Approval, Decision, Reason, Run, RunFailedError, Source, Status, Step, Ticket
 from agent_runner.runs.work import HeldRun, HoldLostError
 from agent_runner.unavailable import UnavailableError
 
@@ -63,7 +65,7 @@ def _taken(connection: psycopg.Connection[DictRow]) -> bool:
 
 
 class PostgresRuns:
-    """Implements runs.manage.Runs, runs.work.Queue and agents.crew.StepLog."""
+    """Implements runs.manage.Runs, runs.approve.WaitingTickets, runs.work.Queue and agents.crew.StepLog."""
 
     def __init__(self, pool: Pool, limits: RunLimits) -> None:
         self._pool = pool
@@ -91,17 +93,25 @@ class PostgresRuns:
             run_id = known["id"] if known else uuid4()
             if not known:
                 counted = connection.execute(
-                    "SELECT count(*) AS open FROM runs WHERE team_id = %s AND status IN ('queued', 'running')",
+                    "SELECT count(*) AS open FROM runs WHERE team_id = %s AND ended_at IS NULL",
                     (team_id,),
                 ).fetchone()
                 if counted and counted["open"] >= open_runs_per_team:
                     raise TooManyRunsError
                 connection.execute(
                     """
-                    INSERT INTO runs (id, team_id, key_id, idempotency_key, goal, model)
-                    VALUES (%s, %s, %s, %s, %s, %s)
+                    INSERT INTO runs (id, team_id, key_id, idempotency_key, goal, model, create_ticket)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s)
                     """,
-                    (run_id, team_id, new.requester.key_id, new.idempotency_key, new.goal, new.model),
+                    (
+                        run_id,
+                        team_id,
+                        new.requester.key_id,
+                        new.idempotency_key,
+                        new.goal,
+                        new.model,
+                        new.create_ticket,
+                    ),
                 )
         run = self.find(team_id, run_id)
         if run is None:
@@ -114,7 +124,7 @@ class PostgresRuns:
             row = connection.execute(
                 """
                 SELECT id, status, reason, goal, model, created_at, started_at, ended_at,
-                       steps_taken, tokens_used, ticket
+                       steps_taken, tokens_used, create_ticket, ticket, ticket_url, decide_by, decision, decided_at
                 FROM runs WHERE id = %s AND team_id = %s
                 """,
                 (run_id, team_id),
@@ -129,7 +139,9 @@ class PostgresRuns:
                 """,
                 (run_id,),
             ).fetchall()
+        approval = _read_approval(row.pop("decide_by"), row.pop("decision"), row.pop("decided_at"))
         shown: dict[str, Any] = row | {
+            "approval": approval,
             "status": Status(row["status"]),
             "reason": Reason(row["reason"]) if row["reason"] else None,
             "ticket": _read_ticket(row["ticket"]) if row["ticket"] else None,
@@ -137,17 +149,61 @@ class PostgresRuns:
         return Run(**shown, steps=tuple(Step(**step) for step in steps))
 
     def cancel(self, team_id: UUID, run_id: UUID) -> None:
-        """End the team's run unless it has ended already."""
+        """End the team's run unless it has ended already, or its ticket is approved."""
         with self._transaction() as connection:
             cancelled = connection.execute(
                 """
                 UPDATE runs SET status = 'cancelled', ended_at = now(), holder = NULL, held_until = NULL
-                WHERE id = %s AND team_id = %s AND status IN ('queued', 'running')
+                WHERE id = %s AND team_id = %s AND ended_at IS NULL
+                    AND decision IS NULL -- an approved ticket may be on its way already
                 """,
                 (run_id, team_id),
             )
             if cancelled.rowcount:
                 _forget(connection, run_id)
+
+    # ---- For approvers ------------------------------------------------------
+
+    def list_waiting(self, limit: int) -> Sequence[WaitingTicket]:
+        """Return the tickets that wait for a decision, the oldest first."""
+        with self._transaction() as connection:
+            rows = connection.execute(
+                """
+                SELECT id AS run_id, team_id, goal, ticket, created_at, decide_by FROM runs
+                WHERE status = 'waiting_approval' AND decide_by > now()
+                ORDER BY created_at LIMIT %s
+                """,
+                (limit,),
+            ).fetchall()
+        return [WaitingTicket(ticket=_read_ticket(row.pop("ticket")), **row) for row in rows]
+
+    def decide(self, run_id: UUID, decision: Decision, approver: Approver) -> None:
+        """Queue the run to have its ticket created, or end it; the first decision stands."""
+        approved = decision is Decision.APPROVED
+        with self._transaction() as connection:
+            decided = connection.execute(
+                """
+                UPDATE runs
+                SET status = %(status)s, reason = %(reason)s, decision = %(decision)s, decided_by = %(id)s,
+                    decided_by_email = %(email)s, decided_at = now(), pickups = 0, not_before = now(),
+                    ended_at = CASE WHEN %(approved)s THEN NULL ELSE now() END
+                WHERE id = %(run_id)s AND status = 'waiting_approval' AND decide_by > now()
+                """,
+                {
+                    "status": Status.QUEUED if approved else Status.FAILED,
+                    "reason": None if approved else Reason.REJECTED,
+                    "decision": decision,
+                    "id": approver.id,
+                    "email": approver.email,
+                    "approved": approved,
+                    "run_id": run_id,
+                },
+            )
+            if decided.rowcount:
+                return
+            if connection.execute("SELECT 1 FROM runs WHERE id = %s", (run_id,)).fetchone():
+                raise NotWaitingError
+        raise NoSuchRunError
 
     # ---- For workers --------------------------------------------------------
 
@@ -165,11 +221,15 @@ class PostgresRuns:
                     ORDER BY created_at LIMIT 1
                     FOR UPDATE SKIP LOCKED -- a run another worker is taking is not waited for
                 )
-                RETURNING id, holder, key_id, goal, model, pickups
+                RETURNING id, holder, key_id, goal, model, pickups, create_ticket,
+                          CASE WHEN decision = 'approved' THEN ticket END AS approved_ticket
                 """,
                 {"holder": uuid4(), "hold": hold_seconds},
             ).fetchone()
-        return HeldRun(**row) if row else None
+        if row is None:
+            return None
+        approved = row.pop("approved_ticket")
+        return HeldRun(approved_ticket=_read_ticket(approved) if approved else None, **row)
 
     def extend(self, run: HeldRun, hold_seconds: float) -> bool:
         """Keep the run for longer; False once the hold is lost."""
@@ -180,26 +240,63 @@ class PostgresRuns:
             )
         return bool(kept.rowcount)
 
-    def succeed(self, run: HeldRun, ticket: Ticket) -> None:
+    def succeed(self, run: HeldRun, ticket: Ticket, ticket_url: str | None = None) -> None:
         """End the run with its result."""
-        self._end(run, Status.SUCCEEDED, None, Jsonb(asdict(ticket)))
+        with self._ending(run) as connection:
+            connection.execute(
+                """
+                UPDATE runs
+                SET status = 'succeeded', ticket = %s, ticket_url = %s, ended_at = now(), holder = NULL,
+                    held_until = NULL
+                WHERE id = %s
+                """,
+                (Jsonb(asdict(ticket)), ticket_url, run.id),
+            )
+
+    def ask_approval(self, run: HeldRun, ticket: Ticket, seconds: float) -> None:
+        """Put the run aside until a person decides about its ticket, for at most this long."""
+        with self._ending(run) as connection:
+            connection.execute(
+                """
+                UPDATE runs
+                SET status = 'waiting_approval', ticket = %s, decide_by = now() + make_interval(secs => %s),
+                    holder = NULL, held_until = NULL
+                WHERE id = %s
+                """,
+                (Jsonb(asdict(ticket)), seconds, run.id),
+            )
+
+    def expire_approvals(self) -> int:
+        """End the runs nobody decided about in time; return how many."""
+        with self._transaction() as connection:
+            return connection.execute(
+                """
+                UPDATE runs SET status = 'failed', reason = 'approval_expired', ended_at = now()
+                WHERE status = 'waiting_approval' AND decide_by <= now()
+                """
+            ).rowcount
 
     def fail(self, run: HeldRun, reason: Reason) -> None:
         """End the run without one."""
-        self._end(run, Status.FAILED, reason, None)
-
-    def _end(self, run: HeldRun, status: Status, reason: Reason | None, ticket: Jsonb | None) -> None:
-        with self._transaction() as connection:
-            ended = connection.execute(
+        with self._ending(run) as connection:
+            connection.execute(
                 """
-                UPDATE runs
-                SET status = %s, reason = %s, ticket = %s, ended_at = now(), holder = NULL, held_until = NULL
-                WHERE id = %s AND holder = %s
+                UPDATE runs SET status = 'failed', reason = %s, ended_at = now(), holder = NULL, held_until = NULL
+                WHERE id = %s
                 """,
-                (status, reason, ticket, run.id, run.holder),
+                (reason, run.id),
             )
-            if not ended.rowcount:
+
+    @contextmanager
+    def _ending(self, run: HeldRun) -> Iterator[psycopg.Connection[DictRow]]:
+        """Open a transaction that ends the agents' work, if the run is still held; what they had found is deleted."""
+        with self._transaction() as connection:
+            held = connection.execute(
+                "SELECT 1 FROM runs WHERE id = %s AND holder = %s FOR UPDATE", (run.id, run.holder)
+            ).fetchone()
+            if held is None:
                 raise HoldLostError
+            yield connection
             _forget(connection, run.id)
 
     def hand_back(self, run: HeldRun, wait_seconds: float, *, count_pickup: bool) -> None:
@@ -264,10 +361,10 @@ class PostgresRuns:
     # ---- For operators ------------------------------------------------------
 
     def count_open(self) -> dict[Status, int]:
-        """Return how many runs wait and how many are in work."""
+        """Return how many runs have not ended, by status."""
         with self._transaction(_COUNT_TIMEOUT_SECONDS) as connection:
             rows = connection.execute(
-                "SELECT status, count(*) AS runs FROM runs WHERE status IN ('queued', 'running') GROUP BY status"
+                "SELECT status, count(*) AS runs FROM runs WHERE ended_at IS NULL GROUP BY status"
             ).fetchall()
         return {Status(row["status"]): row["runs"] for row in rows}
 
@@ -287,3 +384,9 @@ def _forget(connection: psycopg.Connection[DictRow], run_id: UUID) -> None:
 
 def _read_ticket(stored: DictRow) -> Ticket:
     return Ticket(stored["title"], stored["body"], tuple(Source(**source) for source in stored["sources"]))
+
+
+def _read_approval(decide_by: datetime | None, decision: str | None, decided_at: datetime | None) -> Approval | None:
+    if decide_by is None:
+        return None
+    return Approval(decide_by, Decision(decision) if decision else None, decided_at)

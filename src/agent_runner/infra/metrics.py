@@ -78,7 +78,7 @@ class _ReadWhenAsked(Collector):
 
 
 class OpenRunMetrics(_ReadWhenAsked):
-    """How many runs wait and are in work.
+    """How many runs wait, are in work, and wait for a person.
 
     The api reports them, not the worker: a worker that is down could not say
     that its runs pile up.
@@ -95,7 +95,7 @@ class OpenRunMetrics(_ReadWhenAsked):
             _LOG.warning("open runs not counted")
             return
         runs = GaugeMetricFamily(f"{_OWN_PREFIX}open_runs", "Runs that have not ended, by status.", labels=["status"])
-        for status in (Status.QUEUED, Status.RUNNING):
+        for status in (Status.QUEUED, Status.RUNNING, Status.WAITING_APPROVAL):
             runs.add_metric([status], counts.get(status, 0))
         yield runs
 
@@ -117,7 +117,7 @@ class CountedQueue:
             registry=registry,
         )
         # Present from the start, so that the first run already counts as an increase.
-        for result in (Status.SUCCEEDED, *Reason):
+        for result in (Status.SUCCEEDED, *(r for r in Reason if r is not Reason.REJECTED)):
             self._ended.labels(result)
 
     def claim(self, hold_seconds: float) -> HeldRun | None:
@@ -128,10 +128,20 @@ class CountedQueue:
         """Keep the run for longer; False once the hold is lost."""
         return self._queue.extend(run, hold_seconds)
 
-    def succeed(self, run: HeldRun, ticket: Ticket) -> None:
+    def succeed(self, run: HeldRun, ticket: Ticket, ticket_url: str | None = None) -> None:
         """End the run with its result."""
-        self._queue.succeed(run, ticket)
+        self._queue.succeed(run, ticket, ticket_url)
         self._ended.labels(Status.SUCCEEDED).inc()
+
+    def ask_approval(self, run: HeldRun, ticket: Ticket, seconds: float) -> None:
+        """Put the run aside until a person decides about its ticket, for at most this long."""
+        self._queue.ask_approval(run, ticket, seconds)
+
+    def expire_approvals(self) -> int:
+        """End the runs nobody decided about in time; return how many."""
+        expired = self._queue.expire_approvals()
+        self._ended.labels(Reason.APPROVAL_EXPIRED).inc(expired)
+        return expired
 
     def fail(self, run: HeldRun, reason: Reason) -> None:
         """End the run without one."""
