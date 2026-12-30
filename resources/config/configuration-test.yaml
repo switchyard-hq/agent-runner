@@ -1,0 +1,55 @@
+# The agent runner under the e2e tests (tests/e2e/conftest.py), which start
+# PostgreSQL in a container, stand in for the other services, put their
+# addresses in here and supply the secrets.
+log:
+  level: info
+server:
+  port: 18095
+  # How long requests in hand may take to finish when the process stops.
+  drain_seconds: 5
+worker:
+  # Serves only GET /metrics.
+  metrics_port: 18096
+  # Runs one worker process works on side by side.
+  runs_at_once: 4
+  # How often an idle worker looks for a run.
+  poll_seconds: 0.1
+  # A run whose worker stays silent for this long is given to another one.
+  hold_seconds: 2
+  # The first wait when a service is down or the team is over its rate; doubled each time.
+  retry_seconds: 0.2
+internal_api:
+  # The token the Switchyard services share, to call each other.
+  service_token_env: SWITCHYARD_SERVICE_TOKEN
+database:
+  # PostgreSQL: runs, their steps, and what is needed to resume them.
+  dsn_env: DATABASE_URL
+  max_connections: 10
+team_manager:
+  # Which key belongs to which team.
+  url: ""
+  # A revoked key may start runs for at most this long.
+  refresh_seconds: 1
+  timeout_seconds: 10
+llm_gateway:
+  url: ""
+  # The alias used when a run names no model.
+  default_model: smart
+  timeout_seconds: 10
+knowledge_base:
+  # Searches the team's files, and says whether a text is sensitive.
+  url: ""
+  timeout_seconds: 10
+limits:
+  # Runs a team may have waiting or in work.
+  open_runs_per_team: 3
+  # What one run may use, all its agents together, before it is ended.
+  steps: 12 # model calls and searches
+  tokens: 5000
+  seconds: 60 # from its first start, waiting for a retry included
+  # How often a run may be picked up: after a crash, or a wait for a service.
+  pickups: 3
+  # Questions the supervisor or the analyst may hand out at a time...
+  questions: 4
+  # ...and how many times they may do so.
+  rounds: 2

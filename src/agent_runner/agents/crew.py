@@ -1,0 +1,142 @@
+"""What every agent of a run works with: a model and a search, both counted against the run's limits."""
+
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from threading import Event
+from typing import Any, Protocol, TypedDict
+from uuid import UUID
+
+from agent_runner.agents.replies import RejectedReplyError
+from agent_runner.runs.run import Reason, RunFailedError
+from agent_runner.runs.work import HeldRun, StoppingError
+
+type Message = dict[str, Any]
+
+SEARCH = "search_knowledge"
+_MODEL = "model"
+_ATTEMPTS = 2
+
+
+class Citation(TypedDict):
+    """A checked quote from one of the team's files."""
+
+    id: int
+    document: str
+    section: str
+    quote: str
+
+
+class Finding(TypedDict):
+    """What the knowledge base answered; its own words, never an agent's."""
+
+    question: str
+    answer: str
+    citations: list[Citation]
+
+
+@dataclass(frozen=True, slots=True)
+class ToolCall:
+    """A tool a model asks for; arguments is JSON as the model wrote it."""
+
+    id: str
+    name: str
+    arguments: str
+
+
+@dataclass(frozen=True, slots=True)
+class Reply:
+    """What a model answered; message is to be sent back as it came."""
+
+    text: str
+    tool_calls: tuple[ToolCall, ...]
+    tokens: int
+    message: Message
+
+
+class Model(Protocol):
+    """A language model, paid for by the team whose key has the ID."""
+
+    def reply(self, key_id: UUID, model: str, messages: Sequence[Message], tools: Sequence[Message]) -> Reply:
+        """Return the model's reply."""
+        ...
+
+
+class Knowledge(Protocol):
+    """The files the key's team may read."""
+
+    def search(self, key_id: UUID, question: str) -> Finding | None:
+        """Return a sourced answer, None if the files hold none."""
+        ...
+
+
+class TextCheck(Protocol):
+    """Knows what is sensitive."""
+
+    def kinds_in(self, text: str) -> list[str]:
+        """Return the kinds of sensitive data text holds."""
+        ...
+
+
+class StepLog(Protocol):
+    """Counts and records steps."""
+
+    def begin_step(self, run: HeldRun, agent: str, action: str) -> int:
+        """Record a step before it is taken, unless the run may take no more; return its number."""
+        ...
+
+    def end_step(self, run: HeldRun, number: int, tokens: int) -> None:
+        """Record that a step is done, and what it used."""
+        ...
+
+
+@dataclass(frozen=True, slots=True)
+class Services:
+    """What the agents of every run share; stop is set when the process is to end."""
+
+    model: Model
+    knowledge: Knowledge
+    text_check: TextCheck
+    steps: StepLog
+    stop: Event
+
+
+class Crew:
+    """One run's access to the services. Every step goes through here, so none escapes the limits."""
+
+    def __init__(self, services: Services, run: HeldRun) -> None:
+        self._services = services
+        self._run = run
+
+    def ask(self, agent: str, messages: Sequence[Message], tools: Sequence[Message] = ()) -> Reply:
+        """Return the model's reply to the agent."""
+        number = self._begin(agent, _MODEL)
+        reply = self._services.model.reply(self._run.key_id, self._run.model, messages, tools)
+        self._services.steps.end_step(self._run, number, reply.tokens)
+        return reply
+
+    def ask_until[T](self, agent: str, messages: Callable[[str], Sequence[Message]], read: Callable[[str], T]) -> T:
+        """Return what read makes of the reply; a rejected one is asked for once more, saying what was wrong."""
+        correction = ""
+        reason = Reason.MALFORMED_REPLY
+        for _ in range(_ATTEMPTS):
+            try:
+                return read(self.ask(agent, messages(correction)).text)
+            except RejectedReplyError as error:
+                correction, reason = error.correction, error.reason
+        raise RunFailedError(reason)
+
+    def search(self, agent: str, question: str) -> Finding | None:
+        """Return what the team's files say, None if nothing."""
+        number = self._begin(agent, SEARCH)
+        finding = self._services.knowledge.search(self._run.key_id, question)
+        self._services.steps.end_step(self._run, number, 0)
+        return finding
+
+    def kinds_in(self, text: str) -> list[str]:
+        """Return the kinds of sensitive data text holds."""
+        return self._services.text_check.kinds_in(text)
+
+    def _begin(self, agent: str, action: str) -> int:
+        if self._services.stop.is_set():
+            raise StoppingError
+        return self._services.steps.begin_step(self._run, agent, action)
