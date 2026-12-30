@@ -121,7 +121,7 @@ A search has the knowledge base ask a model too. The team pays for that call and
 
 | Down | Effect |
 |---|---|
-| llm-gateway or knowledge-base | runs wait 5 s, then 10, 20, 40 and 80; after that they fail with `pickup_limit`. New runs get 503 while the knowledge base is down, as their goal cannot be checked |
+| llm-gateway or knowledge-base | runs wait 5 s, then twice as long each time, about 5 minutes in all; after that they fail with `pickup_limit`. New runs get 503 while the knowledge base is down, as their goal cannot be checked |
 | team-manager | the last known keys stay valid |
 | PostgreSQL | requests get 503; workers wait, and go on with their runs |
 | every worker | runs stay queued |
