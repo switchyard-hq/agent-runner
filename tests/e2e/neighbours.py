@@ -183,7 +183,7 @@ def _researcher(asked: Asked) -> dict[str, Any]:
     if asked.turn > 1 and asked.model != "looping":
         return {"role": "assistant", "content": "done"}
     names = ["delete_every_file", "search_knowledge"] if asked.model == "meddling" else ["search_knowledge"]
-    arguments = json.dumps({"question": asked.content["question"]})
+    arguments = json.dumps({"text": asked.content["question"]})
     calls = [
         {"id": f"call_{number}", "type": "function", "function": {"name": name, "arguments": arguments}}
         for number, name in enumerate(names)

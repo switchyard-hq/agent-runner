@@ -62,7 +62,7 @@ def test_a_plan_needs_a_question_but_a_review_does_not() -> None:
 
 @pytest.mark.parametrize(
     ("arguments", "question"),
-    [('{"question": " Who? "}', "Who?"), ('{"question": ""}', None), ('{"q": "Who?"}', None), ("not JSON", None)],
+    [('{"text": " Who? "}', "Who?"), ('{"text": ""}', None), ('{"q": "Who?"}', None), ("not JSON", None)],
 )
 def test_a_search_needs_a_question(arguments: str, question: str | None) -> None:
     assert read_search(arguments) == question

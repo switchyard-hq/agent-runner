@@ -55,8 +55,8 @@ _SEARCH_TOOL: Message = {
         "description": "Answers one question from the company's files, with sources.",
         "parameters": {
             "type": "object",
-            "properties": {"question": {"type": "string", "description": "a complete question"}},
-            "required": ["question"],
+            "properties": {"text": {"type": "string", "description": "the question, complete in itself"}},
+            "required": ["text"],
         },
     },
 }
@@ -92,7 +92,7 @@ def _use_tool(crew: Crew, name: str, arguments: str) -> tuple[Finding | None, di
         return None, {"error": f"there is no tool but {SEARCH}"}
     question = read_search(arguments)
     if question is None:
-        return None, {"error": "question is missing"}
+        return None, {"error": "text is missing"}
     finding = crew.search("researcher", question)
     return finding, {"found": True, "answer": finding["answer"]} if finding else {"found": False}
 

@@ -38,7 +38,7 @@ class _Draft(BaseModel):
 
 
 class _SearchArguments(BaseModel):
-    question: str
+    text: str
 
 
 def read_questions(raw: str, most: int) -> list[str]:
@@ -57,7 +57,7 @@ def read_plan(raw: str, most: int) -> list[str]:
 def read_search(arguments: str) -> str | None:
     """Return the question a tool call asks, None if it asks none."""
     try:
-        return _cut(_SearchArguments.model_validate_json(arguments).question) or None
+        return _cut(_SearchArguments.model_validate_json(arguments).text) or None
     except ValidationError:
         return None
 
