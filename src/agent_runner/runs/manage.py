@@ -1,0 +1,78 @@
+"""What a team can do: start a run, look at it, cancel it."""
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+from typing import Protocol
+from uuid import UUID
+
+from agent_runner.runs.run import Requester, Run
+
+
+class SensitiveGoalError(Exception):
+    """The goal holds data that may not be stored or sent to a model; kinds says which, without values."""
+
+    def __init__(self, kinds: Sequence[str]) -> None:
+        self.kinds = tuple(kinds)
+        super().__init__(f"goal holds {', '.join(self.kinds)}")
+
+
+class TooManyRunsError(Exception):
+    """The team has as many runs waiting or in work as it may have."""
+
+
+@dataclass(frozen=True, slots=True)
+class NewRun:
+    """What a team asks for; the same idempotency key again returns the first run."""
+
+    requester: Requester
+    goal: str
+    model: str
+    idempotency_key: str | None
+
+
+class TextCheck(Protocol):
+    """Knows what is sensitive."""
+
+    def kinds_in(self, text: str) -> list[str]:
+        """Return the kinds of sensitive data text holds."""
+        ...
+
+
+class Runs(Protocol):
+    """Keeps runs."""
+
+    def add(self, new: NewRun, open_runs_per_team: int) -> Run:
+        """Queue a run, or return the one that has its idempotency key; raise TooManyRunsError over the limit."""
+        ...
+
+    def find(self, team_id: UUID, run_id: UUID) -> Run | None:
+        """Return the team's run with its steps; None if there is none, or it is another team's."""
+        ...
+
+    def cancel(self, team_id: UUID, run_id: UUID) -> None:
+        """End the team's run unless it has ended already."""
+        ...
+
+
+class ManageRuns:
+    """The API's use cases."""
+
+    def __init__(self, runs: Runs, text_check: TextCheck, open_runs_per_team: int) -> None:
+        self._runs = runs
+        self._text_check = text_check
+        self._open_runs_per_team = open_runs_per_team
+
+    def start(self, new: NewRun) -> Run:
+        """Queue a run, once its goal is known to be harmless."""
+        if kinds := self._text_check.kinds_in(new.goal):
+            raise SensitiveGoalError(kinds)
+        return self._runs.add(new, self._open_runs_per_team)
+
+    def show(self, team_id: UUID, run_id: UUID) -> Run | None:
+        """Return the team's run."""
+        return self._runs.find(team_id, run_id)
+
+    def cancel(self, team_id: UUID, run_id: UUID) -> Run | None:
+        """End the team's run and return it; its agents stop before their next step."""
+        self._runs.cancel(team_id, run_id)
+        return self._runs.find(team_id, run_id)
