@@ -1,6 +1,6 @@
 # Switchyard agent runner
 
-**Hand in a goal, get back a drafted ticket with its sources.** The agent runner is the [Switchyard](https://github.com/switchyard-hq/switchyard) service that has a small team of AI agents research a goal in your company's files. A run takes minutes, survives a crash of the machine working on it, and has hard limits on what it may use.
+**Hand in a goal, get back a drafted ticket with its sources.** The agent runner is the [Switchyard](https://github.com/switchyard-hq/switchyard) service that has a small team of AI agents research a goal in your company's files. A run takes minutes, survives a crash of the machine working on it, and has hard limits on what it may use. If you ask for it, the ticket is then created in your ticket system, once a person has approved it.
 
 [![Quality checks](https://github.com/switchyard-hq/agent-runner/actions/workflows/quality-checks.yml/badge.svg)](https://github.com/switchyard-hq/agent-runner/actions/workflows/quality-checks.yml)
 [![Quality Gate](https://sonarcloud.io/api/project_badges/measure?project=switchyard-hq_agent-runner&metric=alert_status)](https://sonarcloud.io/summary/new_code?id=switchyard-hq_agent-runner)
@@ -13,14 +13,15 @@
 app ──▶ edge ──/v1/agents/runs──▶ api ──▶ PostgreSQL (runs: also the queue) ◀── worker
                                                                                   │
                                       llm-gateway ◀── model calls ────────────────┤
-                                      knowledge-base ◀── searches, text checks ───┘
+                                      knowledge-base ◀── searches, text checks ───┤
+                                      your ticket system ◀── approved tickets ────┘
 ```
 
 One image runs as two processes, `api` and `worker`. Neither keeps local state: add workers to work on more runs at once.
 
 | Contract | Role |
 |---|---|
-| `http/team-manager-internal.v1.yaml` | calls, to know which team a key belongs to |
+| `http/team-manager-internal.v1.yaml` | calls, to know which team a key belongs to, and who is signed in to the console |
 | `http/llm-gateway-internal.v1.yaml` | calls, naming the team's key by its ID, so the team's budget, rate limit and usage records apply |
 | `http/knowledge-base-internal.v1.yaml` | calls, to search the files the team may read, and to learn whether a text is sensitive |
 
@@ -41,7 +42,39 @@ supervisor ──▶ researchers, side by side ──▶ analyst ──▶ write
 | Analyst | judges whether the findings are enough, and may ask for what is missing once |
 | Writer | drafts the ticket from the findings, naming the source of each statement |
 
-Only what the knowledge base answered is passed on, never a researcher's own words. The ticket is a draft: **no agent can create, change or send anything.**
+Only what the knowledge base answered is passed on, never a researcher's own words. **No agent can create, change or send anything.** They only draft.
+
+## Approval
+
+```text
+drafted ──▶ waiting_approval ──approve──▶ queued ──▶ created in the ticket system
+                    │
+                    └── reject, or nobody decides for three days ──▶ failed
+```
+
+A run started with `"create_ticket": true` stops when its ticket is drafted. Someone signed in to the console as an approver or admin sees the goal and the ticket, and approves or rejects it. What is created is the stored ticket they saw, word for word.
+
+**No text can skip this.** Creating a ticket is not a tool the agents have, so neither a file nor a model can ask for it. Only a person's own session decides: keys, the admin token and requests from other sites are refused. The database refuses to record a created ticket that nobody approved. The decision is stored with the person's ID and email, and logged with the ID.
+
+Approvers see the tickets of **every** team, so give the role only to people who may. Members cannot see them.
+
+### Connecting a ticket system
+
+Set `TICKET_WEBHOOK_URL` and `TICKET_WEBHOOK_TOKEN`. Each approved ticket is posted there:
+
+```http
+POST <TICKET_WEBHOOK_URL>
+Authorization: Bearer <TICKET_WEBHOOK_TOKEN>
+Idempotency-Key: <the run's ID>
+
+{"id": "<the run's ID>", "title": "...", "body": "... [1]", "sources": [{"id": 1, "document": "...", "section": "...", "quote": "..."}]}
+```
+
+- Answer with any 2xx. With a JSON `{"url": "https://..."}`, the address is shown as the run's `ticket_url`.
+- **Create one ticket per `Idempotency-Key`.** If your answer is lost, the same ticket is sent again.
+- 5xx, 401, 403, 408 and 429 are tried again later. Any other answer ends the run with `ticket_refused`.
+
+The ticket holds text from company files and leaves Switchyard here: point it only at a system that may hold it.
 
 ## What it does
 
@@ -58,15 +91,19 @@ Only what the knowledge base answered is passed on, never a researcher's own wor
 | Refuses sensitive goals | Before anything is stored or sent to a model; if it cannot be checked, nothing starts | `test_a_goal_with_pay_is_refused_and_kept_nowhere`, `test_a_goal_that_cannot_be_checked_starts_nothing` |
 | Checks the ticket too | A ticket that gives something away is written again, or the run fails | `test_a_leaked_salary_is_written_out_and_never_kept` |
 | Refuses tools agents do not have | Whatever a model or a file asks for | `test_a_tool_the_agents_do_not_have_is_refused_and_the_run_goes_on` |
+| Asks a person first | A ticket is created only after an approver or admin says so, and exactly as they saw it | `test_an_approved_ticket_is_created_as_it_was_shown`, `test_a_rejected_ticket_is_never_created`, `test_only_an_approver_or_admin_may_look_and_decide` |
+| Lets no text approve | Not a file that says "approved", nor a model that calls a tool to do it | `test_no_text_can_approve_a_ticket` |
 | Can be cancelled | No further step is taken | `test_a_run_cancelled_in_work_stops_and_leaves_nothing` |
 
 ## API
 
 | Route | Auth | Use |
 |---|---|---|
-| `POST /v1/agents/runs` | team key | start a run: `{"goal": "...", "model": "smart"}`; `model` is optional. Answers 202. With an `Idempotency-Key` header, the same key again returns the first run |
-| `GET /v1/agents/runs/{id}` | team key | the run, its steps so far, and its ticket once it has succeeded |
-| `POST /v1/agents/runs/{id}/cancel` | team key | end the run; one that has ended stays as it is |
+| `POST /v1/agents/runs` | team key | start a run: `{"goal": "...", "model": "smart", "create_ticket": false}`; only `goal` is needed. Answers 202. With an `Idempotency-Key` header, the same key again returns the first run |
+| `GET /v1/agents/runs/{id}` | team key | the run, its steps so far, its ticket once drafted, and the decision about it |
+| `POST /v1/agents/runs/{id}/cancel` | team key | end the run; one that has ended, or whose ticket is approved, stays as it is |
+| `GET /admin/v1/agents/approvals` | console session: approver, admin | the tickets that wait, the oldest first, at most 100 |
+| `POST /admin/v1/agents/approvals/{id}` | console session: approver, admin | `{"decision": "approve"}` or `"reject"`; final |
 | `GET /health`, `GET /ready` | none | liveness; readiness (keys loaded, PostgreSQL answers) |
 | `GET /metrics` | none | Prometheus metrics; keep it inside the network |
 | `GET /openapi.json`, `GET /docs` | none | the spec, generated from code, and Swagger UI |
@@ -81,7 +118,7 @@ curl http://localhost:8080/v1/agents/runs/<id> -H "Authorization: Bearer $TEAM_K
 
 ### How a run ends
 
-`status` is `queued`, `running`, `succeeded`, `failed` or `cancelled`. A failed run has a `reason`:
+`status` is `queued`, `running`, `waiting_approval`, `succeeded`, `failed` or `cancelled`. A failed run has a `reason`:
 
 | Reason | Means |
 |---|---|
@@ -92,13 +129,17 @@ curl http://localhost:8080/v1/agents/runs/<id> -H "Authorization: Bearer $TEAM_K
 | `model_refused` | the gateway or the knowledge base refuses the request, such as an unknown model |
 | `malformed_reply` | the model did not answer in the expected form, twice |
 | `sensitive_result` | the ticket held sensitive data, twice |
+| `rejected` | a person decided against the ticket |
+| `approval_expired` | nobody decided in time |
+| `ticket_refused` | the ticket system does not take the ticket |
 | `pickup_limit` | picked up too often: workers crashed, or a service stayed down |
 | `internal_error` | a fault in this service; the log has the run's ID |
 
 ## What is kept
 
 - **For good:** the goal, the ticket, and of each step the agent, the kind of step, its tokens and its time. The goal and the ticket have passed the knowledge base's check for sensitive data.
-- **Until the run ends:** what the agents found so far, in LangGraph's checkpoint tables. It comes from the knowledge base, which has removed sensitive data. It is deleted with the run's end, whichever way it ends.
+- **For good, too:** who decided about a ticket (ID and email), what and when.
+- **Until the ticket is drafted, or the run ends:** what the agents found so far, in LangGraph's checkpoint tables. It comes from the knowledge base, which has removed sensitive data. It is then deleted, whichever way the run ends.
 - **Never:** the team's key (only its ID), prompts, and model replies in the log. Reporting to LangSmith is off, whatever the environment says.
 
 The check for sensitive data is not perfect; the knowledge base's README says what it finds. Runs are not deleted by age yet.
@@ -113,7 +154,8 @@ Set in the configuration file, for every team alike:
 | `limits.tokens` | 200,000 | tokens of one run; agents already at work may finish their step, so it can end a little over |
 | `limits.seconds` | 1,800 | time since the run was first picked up |
 | `limits.pickups` | 6 | how often a run is picked up again |
-| `limits.open_runs_per_team` | 10 | runs a team has waiting or in work |
+| `limits.open_runs_per_team` | 10 | runs of a team that have not ended, those waiting for a person included |
+| `tickets.approval_seconds` | 259,200 (three days) | how long a ticket waits for a decision |
 
 A search has the knowledge base ask a model too. The team pays for that call and it counts as a step, but its tokens are not in `tokens_used`.
 
@@ -122,7 +164,8 @@ A search has the knowledge base ask a model too. The team pays for that call and
 | Down | Effect |
 |---|---|
 | llm-gateway or knowledge-base | runs wait 5 s, then twice as long each time, about 5 minutes in all; after that they fail with `pickup_limit`. New runs get 503 while the knowledge base is down, as their goal cannot be checked |
-| team-manager | the last known keys stay valid |
+| team-manager | the last known keys stay valid; nobody can approve, as sessions cannot be checked |
+| the ticket system | approved tickets are sent again for about 5 minutes; then the run fails with `pickup_limit` |
 | PostgreSQL | requests get 503; workers wait, and go on with their runs |
 | every worker | runs stay queued |
 
@@ -134,8 +177,8 @@ The `api` serves `/metrics` on `server.port`, the `worker` on `worker.metrics_po
 
 | Metric | From | Tells |
 |---|---|---|
-| `switchyard_agent_open_runs{status}` | api | runs `queued` and `running`; the api reports them, so a dead worker is noticed |
-| `switchyard_agent_runs_ended_total{result}` | worker | `succeeded`, or the reason of the failure |
+| `switchyard_agent_open_runs{status}` | api | runs `queued`, `running` and `waiting_approval`; the api reports them, so a dead worker is noticed |
+| `switchyard_agent_runs_ended_total{result}` | worker | `succeeded`, or the reason of the failure; rejected runs are not counted, as they end in the api |
 | `switchyard_agent_runs_handed_back_total` | worker | runs put back to wait for a service, or because the worker stopped |
 | `switchyard_policy_snapshot_age_seconds` | api | how old the known keys are |
 | `switchyard_http_requests_total{route,method,status}`, `switchyard_http_request_duration_seconds`, `switchyard_inflight_requests` | api | as in every Switchyard service |
@@ -148,6 +191,7 @@ One file per profile, `resources/config/configuration-<profile>.yaml`, picked by
 |---|---|
 | `DATABASE_URL` | the PostgreSQL address (`database.dsn_env`) |
 | `SWITCHYARD_SERVICE_TOKEN` | the token the services share, 32+ characters (`internal_api.service_token_env`) |
+| `TICKET_WEBHOOK_URL`, `TICKET_WEBHOOK_TOKEN` | the ticket system's address and token (`tickets.*_env`); without an address, runs only draft |
 
 ## Development
 
