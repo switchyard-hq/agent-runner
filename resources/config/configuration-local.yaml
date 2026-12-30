@@ -1,0 +1,55 @@
+# The agent runner in the local stack (the umbrella repo's Compose files).
+# Secrets come from the variables named *_env, or the files <NAME>_FILE names,
+# never from this file.
+log:
+  level: info
+server:
+  port: 8080
+  # How long requests in hand may take to finish when the process stops.
+  drain_seconds: 10
+worker:
+  # Serves only GET /metrics.
+  metrics_port: 8080
+  # Runs one worker process works on side by side.
+  runs_at_once: 4
+  # How often an idle worker looks for a run.
+  poll_seconds: 1
+  # A run whose worker stays silent for this long is given to another one.
+  hold_seconds: 60
+  # The first wait when a service is down or the team is over its rate; doubled each time.
+  retry_seconds: 5
+internal_api:
+  # The token the Switchyard services share, to call each other.
+  service_token_env: SWITCHYARD_SERVICE_TOKEN
+database:
+  # PostgreSQL: runs, their steps, and what is needed to resume them.
+  dsn_env: DATABASE_URL
+  max_connections: 10
+team_manager:
+  # Which key belongs to which team.
+  url: http://team-manager:8080
+  # A revoked key may start runs for at most this long.
+  refresh_seconds: 10
+  timeout_seconds: 5
+llm_gateway:
+  url: http://llm-gateway:8080
+  # The alias used when a run names no model.
+  default_model: smart
+  timeout_seconds: 60
+knowledge_base:
+  # Searches the team's files, and says whether a text is sensitive.
+  url: http://knowledge-base-api:8080
+  timeout_seconds: 90
+limits:
+  # Runs a team may have waiting or in work.
+  open_runs_per_team: 10
+  # What one run may use, all its agents together, before it is ended.
+  steps: 40 # model calls and searches
+  tokens: 200000
+  seconds: 1800 # from its first start, waiting for a retry included
+  # How often a run may be picked up: after a crash, or a wait for a service.
+  pickups: 6
+  # Questions the supervisor or the analyst may hand out at a time...
+  questions: 4
+  # ...and how many times they may do so.
+  rounds: 2
