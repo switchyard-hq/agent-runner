@@ -76,6 +76,15 @@ class KnowledgeBase(_Settings):
     timeout_seconds: Seconds
 
 
+class Tickets(_Settings):
+    """Where approved tickets are created. Without an address no run may ask for that."""
+
+    url_env: str
+    token_env: str
+    timeout_seconds: Seconds
+    approval_seconds: Seconds
+
+
 class Limits(_Settings):
     """What a team and one run may use."""
 
@@ -99,6 +108,7 @@ class Config(_Settings):
     team_manager: TeamManager
     llm_gateway: LlmGateway
     knowledge_base: KnowledgeBase
+    tickets: Tickets
     limits: Limits
 
 
@@ -107,12 +117,16 @@ def load_config(path: Path) -> Config:
     return Config.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")))
 
 
-def read_secret(name: str) -> str:
-    """Return the secret in the variable called name, or in the file <name>_FILE points at."""
+def read_optional_secret(name: str) -> str:
+    """Return the secret in the variable called name, or in the file <name>_FILE points at; empty if not set."""
     if path := os.environ.get(f"{name}_FILE"):
-        value = Path(path).read_text(encoding="utf-8").strip()
-    else:
-        value = os.environ.get(name, "")
+        return Path(path).read_text(encoding="utf-8").strip()
+    return os.environ.get(name, "")
+
+
+def read_secret(name: str) -> str:
+    """Return the secret, refusing to go on without it."""
+    value = read_optional_secret(name)
     if not value:
         message = f"secret {name} is not set"
         raise ValueError(message)

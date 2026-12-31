@@ -11,6 +11,7 @@ class Status(StrEnum):
 
     QUEUED = "queued"
     RUNNING = "running"
+    WAITING_APPROVAL = "waiting_approval"
     SUCCEEDED = "succeeded"
     FAILED = "failed"
     CANCELLED = "cancelled"
@@ -29,7 +30,17 @@ class Reason(StrEnum):
     MALFORMED_REPLY = "malformed_reply"
     NOTHING_FOUND = "nothing_found"
     SENSITIVE_RESULT = "sensitive_result"
+    REJECTED = "rejected"
+    APPROVAL_EXPIRED = "approval_expired"
+    TICKET_REFUSED = "ticket_refused"
     INTERNAL_ERROR = "internal_error"
+
+
+class Decision(StrEnum):
+    """What a person decided about a ticket."""
+
+    APPROVED = "approved"
+    REJECTED = "rejected"
 
 
 class RunFailedError(Exception):
@@ -60,11 +71,20 @@ class Source:
 
 @dataclass(frozen=True, slots=True)
 class Ticket:
-    """What a run is for: a drafted ticket. It is created nowhere yet."""
+    """What a run is for: a drafted ticket."""
 
     title: str
     body: str
     sources: tuple[Source, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class Approval:
+    """A person's say in whether the ticket is created; decision is None until there is one."""
+
+    decide_by: datetime
+    decision: Decision | None
+    decided_at: datetime | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -93,5 +113,8 @@ class Run:
     ended_at: datetime | None
     steps_taken: int
     tokens_used: int
+    create_ticket: bool
     ticket: Ticket | None
+    approval: Approval | None
+    ticket_url: str | None
     steps: tuple[Step, ...] = ()

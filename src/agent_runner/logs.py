@@ -13,7 +13,7 @@ from typing import override
 
 _OWN_LOGGER = "agent_runner"
 # What this service's own log lines may add.
-_FIELDS = ("run_id", "pickups", "reason")
+_FIELDS = ("run_id", "pickups", "reason", "decision", "by", "runs")
 
 
 class JsonFormatter(logging.Formatter):

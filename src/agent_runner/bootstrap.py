@@ -16,15 +16,19 @@ from psycopg_pool import ConnectionPool
 
 from agent_runner.agents.crew import Services
 from agent_runner.agents.draft_ticket import Delegation, DraftTicket
-from agent_runner.config import Config, read_secret, read_token
+from agent_runner.config import Config, read_optional_secret, read_secret, read_token
+from agent_runner.infra.console_sessions import ConsoleSessions
 from agent_runner.infra.gateway_model import GatewayModel
 from agent_runner.infra.key_directory import KeyDirectory
 from agent_runner.infra.knowledge_base import KnowledgeBase
 from agent_runner.infra.metrics import CountedQueue, HttpMetrics, OpenRunMetrics, add_key_age, new_registry
 from agent_runner.infra.postgres_runs import Pool, PostgresRuns, RunLimits, migrate
 from agent_runner.infra.rest import add_metrics, create_app
+from agent_runner.infra.rest_approvals import add_approval_routes
+from agent_runner.infra.ticket_webhook import TicketWebhook
+from agent_runner.runs.approve import ApproveTickets
 from agent_runner.runs.manage import ManageRuns
-from agent_runner.runs.work import WorkOnRuns
+from agent_runner.runs.work import Patience, WorkOnRuns
 from agent_runner.unavailable import UnavailableError
 
 _LOG = logging.getLogger(__name__)
@@ -64,8 +68,8 @@ def _run_limits(config: Config) -> RunLimits:
     return RunLimits(config.limits.steps, config.limits.tokens, config.limits.seconds)
 
 
-def _client(url: str, timeout_seconds: float, service_token: str) -> httpx.Client:
-    return httpx.Client(base_url=url, headers={"Authorization": f"Bearer {service_token}"}, timeout=timeout_seconds)
+def _client(url: str, timeout_seconds: float, token: str) -> httpx.Client:
+    return httpx.Client(base_url=url, headers={"Authorization": f"Bearer {token}"}, timeout=timeout_seconds)
 
 
 def run_api(config: Config, stop: Event) -> None:
@@ -78,8 +82,14 @@ def run_api(config: Config, stop: Event) -> None:
         refresher = Thread(target=keys.run, args=(stop,))
         refresher.start()
         runs = PostgresRuns(pool, _run_limits(config))
-        manager = ManageRuns(runs, KnowledgeBase(knowledge_base), config.limits.open_runs_per_team)
+        manager = ManageRuns(
+            runs,
+            KnowledgeBase(knowledge_base),
+            config.limits.open_runs_per_team,
+            creates_tickets=bool(read_optional_secret(config.tickets.url_env)),
+        )
         app = create_app(manager, keys, config.llm_gateway.default_model, [runs.ping])
+        add_approval_routes(app, ApproveTickets(runs), ConsoleSessions(team_manager))
         registry = new_registry()
         add_metrics(app, HttpMetrics(registry), registry)
         add_key_age(keys.age_seconds, registry)
@@ -111,12 +121,30 @@ def _serve(settings: uvicorn.Config, stop: Event) -> None:
     _LOG.info("api stopped")
 
 
+@contextmanager
+def _ticket_system(config: Config) -> Iterator[TicketWebhook | None]:
+    """Open the way to the ticket system, if there is one."""
+    url = read_optional_secret(config.tickets.url_env)
+    if not url:
+        yield None
+        return
+    # Of its own, as the services' token must never reach the ticket system.
+    with _client("", config.tickets.timeout_seconds, read_secret(config.tickets.token_env)) as client:
+        yield TicketWebhook(client, url)
+
+
 def run_worker(config: Config, stop: Event) -> None:
     """Work on runs until stop is set, then hand back those in hand."""
     token = read_token(config.internal_api.service_token_env)
     gateway = _client(config.llm_gateway.url, config.llm_gateway.timeout_seconds, token)
     knowledge_base = _client(config.knowledge_base.url, config.knowledge_base.timeout_seconds, token)
-    with gateway, knowledge_base, _database(config) as pool, _checkpoints(config) as saver:
+    with (
+        gateway,
+        knowledge_base,
+        _database(config) as pool,
+        _checkpoints(config) as saver,
+        _ticket_system(config) as tickets,
+    ):
         runs = PostgresRuns(pool, _run_limits(config))
         knowledge = KnowledgeBase(knowledge_base)
         services = Services(GatewayModel(gateway), knowledge, knowledge, runs, stop)
@@ -125,9 +153,13 @@ def run_worker(config: Config, stop: Event) -> None:
         work = WorkOnRuns(
             CountedQueue(runs, registry),
             job,
-            config.worker.hold_seconds,
-            config.worker.retry_seconds,
-            config.limits.pickups,
+            tickets,
+            Patience(
+                config.worker.hold_seconds,
+                config.worker.retry_seconds,
+                config.limits.pickups,
+                config.tickets.approval_seconds,
+            ),
         )
         metrics, metrics_thread = start_http_server(config.worker.metrics_port, registry=registry)
         _LOG.info("worker started")

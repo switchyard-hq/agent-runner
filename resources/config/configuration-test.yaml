@@ -40,8 +40,17 @@ knowledge_base:
   # Searches the team's files, and says whether a text is sensitive.
   url: ""
   timeout_seconds: 10
+tickets:
+  # Approved tickets are posted to the address in this variable. Not set: runs
+  # only draft tickets.
+  url_env: TICKET_WEBHOOK_URL
+  # Sent along as the bearer token.
+  token_env: TICKET_WEBHOOK_TOKEN
+  timeout_seconds: 10
+  # A ticket nobody has decided on for this long is not created.
+  approval_seconds: 259200 # three days
 limits:
-  # Runs a team may have waiting or in work.
+  # Runs a team may have that have not ended, those waiting for a person included.
   open_runs_per_team: 3
   # What one run may use, all its agents together, before it is ended.
   steps: 12 # model calls and searches

@@ -16,8 +16,12 @@ class SensitiveGoalError(Exception):
         super().__init__(f"goal holds {', '.join(self.kinds)}")
 
 
+class NoTicketSystemError(Exception):
+    """Tickets cannot be created: the operator has set no address for them."""
+
+
 class TooManyRunsError(Exception):
-    """The team has as many runs waiting or in work as it may have."""
+    """The team has as many runs that have not ended as it may have."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -28,6 +32,7 @@ class NewRun:
     goal: str
     model: str
     idempotency_key: str | None
+    create_ticket: bool = False
 
 
 class TextCheck(Protocol):
@@ -57,13 +62,16 @@ class Runs(Protocol):
 class ManageRuns:
     """The API's use cases."""
 
-    def __init__(self, runs: Runs, text_check: TextCheck, open_runs_per_team: int) -> None:
+    def __init__(self, runs: Runs, text_check: TextCheck, open_runs_per_team: int, *, creates_tickets: bool) -> None:
         self._runs = runs
         self._text_check = text_check
         self._open_runs_per_team = open_runs_per_team
+        self._creates_tickets = creates_tickets
 
     def start(self, new: NewRun) -> Run:
         """Queue a run, once its goal is known to be harmless."""
+        if new.create_ticket and not self._creates_tickets:
+            raise NoTicketSystemError
         if kinds := self._text_check.kinds_in(new.goal):
             raise SensitiveGoalError(kinds)
         return self._runs.add(new, self._open_runs_per_team)

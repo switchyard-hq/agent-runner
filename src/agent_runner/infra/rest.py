@@ -15,8 +15,8 @@ from prometheus_client import CONTENT_TYPE_LATEST, CollectorRegistry, generate_l
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.exceptions import HTTPException
 
-from agent_runner.runs.manage import NewRun, SensitiveGoalError, TooManyRunsError
-from agent_runner.runs.run import Reason, Requester, Run, Status
+from agent_runner.runs.manage import NewRun, NoTicketSystemError, SensitiveGoalError, TooManyRunsError
+from agent_runner.runs.run import Decision, Reason, Requester, Run, Status
 from agent_runner.unavailable import UnavailableError
 
 _LOG = logging.getLogger(__name__)
@@ -73,6 +73,9 @@ class StartRequest(BaseModel):
     model: Annotated[
         str | None, Field(min_length=1, max_length=200, description="a model or alias; default: smart")
     ] = None
+    create_ticket: Annotated[
+        bool, Field(description="create the ticket in the ticket system, once a person has approved it")
+    ] = False
 
 
 class _Shown(BaseModel):
@@ -89,11 +92,19 @@ class SourceBody(_Shown):
 
 
 class TicketBody(_Shown):
-    """A draft: it has been created nowhere. The body is Markdown."""
+    """The drafted ticket. The body is Markdown."""
 
     title: str
     body: str
     sources: list[SourceBody]
+
+
+class ApprovalBody(_Shown):
+    """A person's say; decision is null while it is awaited, and when it did not come by decide_by."""
+
+    decide_by: datetime
+    decision: Decision | None
+    decided_at: datetime | None
 
 
 class StepBody(_Shown):
@@ -108,7 +119,10 @@ class StepBody(_Shown):
 
 
 class RunBody(_Shown):
-    """A run: its state, what it used, each step, and the ticket once it has succeeded."""
+    """A run: its state, what it used, each step, and the ticket once it is drafted.
+
+    approval is null until the ticket waits for a person; ticket_url is where it was created, if known.
+    """
 
     id: UUID
     status: Status
@@ -120,7 +134,10 @@ class RunBody(_Shown):
     ended_at: datetime | None
     steps_taken: int
     tokens_used: int
+    create_ticket: bool
     ticket: TicketBody | None
+    approval: ApprovalBody | None
+    ticket_url: str | None
     steps: list[StepBody]
 
 
@@ -199,7 +216,9 @@ def _add_run_routes(app: FastAPI, manager: Manager, keys: Keys, default_model: s
         ] = None,
     ) -> RunBody:
         """Have agents research a goal in the team's files and draft a ticket. Look at the run until it has ended."""
-        run = manager.start(NewRun(requester, request.goal, request.model or default_model, idempotency_key))
+        run = manager.start(
+            NewRun(requester, request.goal, request.model or default_model, idempotency_key, request.create_ticket)
+        )
         return RunBody.model_validate(run)
 
     @app.get("/v1/agents/runs/{run_id}")
@@ -209,7 +228,10 @@ def _add_run_routes(app: FastAPI, manager: Manager, keys: Keys, default_model: s
 
     @app.post("/v1/agents/runs/{run_id}/cancel")
     def cancel(run_id: UUID, requester: Annotated[Requester, Depends(key_holder)]) -> RunBody:
-        """End a run of the team; its agents take no further step. A run that has ended stays as it is."""
+        """End a run of the team; its agents take no further step.
+
+        A run that has ended, or whose ticket is approved, stays as it is.
+        """
         return _found(manager.cancel(requester.team_id, run_id))
 
 
@@ -240,7 +262,7 @@ def add_metrics(app: FastAPI, observer: RequestObserver, registry: CollectorRegi
         return Response(generate_latest(registry), media_type=CONTENT_TYPE_LATEST)
 
 
-def _error(status: int, message: str, code: str, headers: dict[str, str] | None = None) -> JSONResponse:
+def error_response(status: int, message: str, code: str, headers: dict[str, str] | None = None) -> JSONResponse:
     """Return an error in OpenAI's shape."""
     kind = "server_error" if status >= 500 else "invalid_request_error"  # noqa: PLR2004 - HTTP's own number
     return JSONResponse({"error": {"message": message, "type": kind, "code": code}}, status, headers)
@@ -252,36 +274,42 @@ def _add_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(RequestValidationError)
     def invalid(_: Request, error: RequestValidationError) -> Response:
         fields = sorted({".".join(str(part) for part in e["loc"][1:]) or "body" for e in error.errors()})
-        return _error(400, f"invalid: {', '.join(fields)}", "invalid_request")
+        return error_response(400, f"invalid: {', '.join(fields)}", "invalid_request")
 
     @app.exception_handler(SensitiveGoalError)
     def sensitive(_: Request, error: SensitiveGoalError) -> Response:
-        return _error(400, f"the goal holds sensitive data, leave it out: {', '.join(error.kinds)}", "sensitive_goal")
+        return error_response(
+            400, f"the goal holds sensitive data, leave it out: {', '.join(error.kinds)}", "sensitive_goal"
+        )
+
+    @app.exception_handler(NoTicketSystemError)
+    def no_ticket_system(_: Request, __: NoTicketSystemError) -> Response:
+        return error_response(400, "tickets cannot be created: no ticket system is set up", "no_ticket_system")
 
     @app.exception_handler(TooManyRunsError)
     def too_many(_: Request, __: TooManyRunsError) -> Response:
         message = "the team has too many runs that have not ended"
-        return _error(429, message, "too_many_runs", {"Retry-After": _RETRY_AFTER_SECONDS})
+        return error_response(429, message, "too_many_runs", {"Retry-After": _RETRY_AFTER_SECONDS})
 
     @app.exception_handler(_NoSuchRunError)
     def no_such_run(_: Request, __: _NoSuchRunError) -> Response:
-        return _error(404, "no such run", "not_found")
+        return error_response(404, "no such run", "not_found")
 
     @app.exception_handler(_InvalidKeyError)
     def invalid_key(_: Request, __: _InvalidKeyError) -> Response:
-        return _error(401, "a valid API key is required", "invalid_api_key", {"WWW-Authenticate": "Bearer"})
+        return error_response(401, "a valid API key is required", "invalid_api_key", {"WWW-Authenticate": "Bearer"})
 
     @app.exception_handler(HTTPException)
     def http(_: Request, error: HTTPException) -> Response:
         code = "not_found" if error.status_code == 404 else "invalid_request"  # noqa: PLR2004 - HTTP's own number
-        return _error(error.status_code, str(error.detail), code)
+        return error_response(error.status_code, str(error.detail), code)
 
     @app.exception_handler(UnavailableError)
     def unavailable(_: Request, error: UnavailableError) -> Response:
         _LOG.warning("dependency unavailable", exc_info=error)
         message = "the agent runner is not available now"
-        return _error(503, message, "not_ready", {"Retry-After": _RETRY_AFTER_SECONDS})
+        return error_response(503, message, "not_ready", {"Retry-After": _RETRY_AFTER_SECONDS})
 
     @app.exception_handler(Exception)
     def unexpected(_: Request, __: Exception) -> Response:
-        return _error(500, "internal error", "internal_error")
+        return error_response(500, "internal error", "internal_error")

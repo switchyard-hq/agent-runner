@@ -120,7 +120,7 @@
     "/v1/agents/runs/{run_id}/cancel": {
       "post": {
         "summary": "Cancel",
-        "description": "End a run of the team; its agents take no further step. A run that has ended stays as it is.",
+        "description": "End a run of the team; its agents take no further step.\n\nA run that has ended, or whose ticket is approved, stays as it is.",
         "operationId": "cancel_v1_agents_runs__run_id__cancel_post",
         "security": [
           {
@@ -220,10 +220,181 @@
           }
         }
       }
+    },
+    "/admin/v1/agents/approvals": {
+      "get": {
+        "summary": "List Approvals",
+        "description": "List the tickets of every team that wait for a decision.",
+        "operationId": "list_approvals_admin_v1_agents_approvals_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalsBody"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Any error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ConsoleSession": []
+          }
+        ]
+      }
+    },
+    "/admin/v1/agents/approvals/{run_id}": {
+      "post": {
+        "summary": "Decide",
+        "description": "Have the ticket created as it was shown, or end the run without it. A decision is final.",
+        "operationId": "decide_admin_v1_agents_approvals__run_id__post",
+        "security": [
+          {
+            "ConsoleSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Run Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DecisionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "default": {
+            "description": "Any error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
     "schemas": {
+      "ApprovalBody": {
+        "properties": {
+          "decide_by": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Decide By"
+          },
+          "decision": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Decision"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "decided_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "decide_by",
+          "decision",
+          "decided_at"
+        ],
+        "title": "ApprovalBody",
+        "description": "A person's say; decision is null while it is awaited, and when it did not come by decide_by."
+      },
+      "ApprovalsBody": {
+        "properties": {
+          "approvals": {
+            "items": {
+              "$ref": "#/components/schemas/WaitingTicketBody"
+            },
+            "type": "array",
+            "title": "Approvals"
+          }
+        },
+        "type": "object",
+        "required": [
+          "approvals"
+        ],
+        "title": "ApprovalsBody",
+        "description": "The tickets that wait, the oldest first; at most 100."
+      },
+      "Choice": {
+        "type": "string",
+        "enum": [
+          "approve",
+          "reject"
+        ],
+        "title": "Choice",
+        "description": "What a person can decide."
+      },
+      "Decision": {
+        "type": "string",
+        "enum": [
+          "approved",
+          "rejected"
+        ],
+        "title": "Decision",
+        "description": "What a person decided about a ticket."
+      },
+      "DecisionRequest": {
+        "properties": {
+          "decision": {
+            "$ref": "#/components/schemas/Choice"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "decision"
+        ],
+        "title": "DecisionRequest",
+        "description": "The decision."
+      },
       "ErrorBody": {
         "properties": {
           "error": {
@@ -274,6 +445,9 @@
           "malformed_reply",
           "nothing_found",
           "sensitive_result",
+          "rejected",
+          "approval_expired",
+          "ticket_refused",
           "internal_error"
         ],
         "title": "Reason",
@@ -344,6 +518,10 @@
             "type": "integer",
             "title": "Tokens Used"
           },
+          "create_ticket": {
+            "type": "boolean",
+            "title": "Create Ticket"
+          },
           "ticket": {
             "anyOf": [
               {
@@ -353,6 +531,27 @@
                 "type": "null"
               }
             ]
+          },
+          "approval": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ApprovalBody"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ticket_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ticket Url"
           },
           "steps": {
             "items": {
@@ -374,11 +573,14 @@
           "ended_at",
           "steps_taken",
           "tokens_used",
+          "create_ticket",
           "ticket",
+          "approval",
+          "ticket_url",
           "steps"
         ],
         "title": "RunBody",
-        "description": "A run: its state, what it used, each step, and the ticket once it has succeeded."
+        "description": "A run: its state, what it used, each step, and the ticket once it is drafted.\n\napproval is null until the ticket waits for a person; ticket_url is where it was created, if known."
       },
       "SourceBody": {
         "properties": {
@@ -432,6 +634,12 @@
             ],
             "title": "Model",
             "description": "a model or alias; default: smart"
+          },
+          "create_ticket": {
+            "type": "boolean",
+            "title": "Create Ticket",
+            "description": "create the ticket in the ticket system, once a person has approved it",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -447,6 +655,7 @@
         "enum": [
           "queued",
           "running",
+          "waiting_approval",
           "succeeded",
           "failed",
           "cancelled"
@@ -540,7 +749,49 @@
           "sources"
         ],
         "title": "TicketBody",
-        "description": "A draft: it has been created nowhere. The body is Markdown."
+        "description": "The drafted ticket. The body is Markdown."
+      },
+      "WaitingTicketBody": {
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Run Id"
+          },
+          "team_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Team Id"
+          },
+          "goal": {
+            "type": "string",
+            "title": "Goal"
+          },
+          "ticket": {
+            "$ref": "#/components/schemas/TicketBody"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "decide_by": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Decide By"
+          }
+        },
+        "type": "object",
+        "required": [
+          "run_id",
+          "team_id",
+          "goal",
+          "ticket",
+          "created_at",
+          "decide_by"
+        ],
+        "title": "WaitingTicketBody",
+        "description": "A ticket that waits, exactly as it would be created, and the goal it came from."
       }
     },
     "securitySchemes": {
@@ -548,6 +799,12 @@
         "type": "http",
         "description": "a team's API key",
         "scheme": "bearer"
+      },
+      "ConsoleSession": {
+        "type": "apiKey",
+        "description": "set by signing in",
+        "in": "cookie",
+        "name": "switchyard_session"
       }
     }
   }
