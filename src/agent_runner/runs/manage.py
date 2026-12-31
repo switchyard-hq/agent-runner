@@ -1,11 +1,14 @@
-"""What a team can do: start a run, look at it, cancel it."""
+"""What a team can do: start a run, look at it, cancel it, delete it."""
 
+import logging
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Protocol
 from uuid import UUID
 
 from agent_runner.runs.run import Requester, Run
+
+_LOG = logging.getLogger(__name__)
 
 
 class SensitiveGoalError(Exception):
@@ -22,6 +25,10 @@ class NoTicketSystemError(Exception):
 
 class TooManyRunsError(Exception):
     """The team has as many runs that have not ended as it may have."""
+
+
+class NotEndedError(Exception):
+    """The run has not ended, so it cannot be deleted."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -58,6 +65,10 @@ class Runs(Protocol):
         """End the team's run unless it has ended already."""
         ...
 
+    def delete(self, team_id: UUID, run_id: UUID) -> bool:
+        """Remove the text of the team's run; False if it has none such, NotEndedError while it is open."""
+        ...
+
 
 class ManageRuns:
     """The API's use cases."""
@@ -84,3 +95,10 @@ class ManageRuns:
         """End the team's run and return it; its agents stop before their next step."""
         self._runs.cancel(team_id, run_id)
         return self._runs.find(team_id, run_id)
+
+    def delete(self, team_id: UUID, run_id: UUID) -> bool:
+        """Remove the run's goal and ticket, which also makes later runs forget it; False if there is none."""
+        deleted = self._runs.delete(team_id, run_id)
+        if deleted:
+            _LOG.info("run deleted", extra={"run_id": str(run_id)})
+        return deleted

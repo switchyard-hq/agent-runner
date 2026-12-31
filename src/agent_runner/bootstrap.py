@@ -24,9 +24,10 @@ from agent_runner.infra.knowledge_base import KnowledgeBase
 from agent_runner.infra.metrics import CountedQueue, HttpMetrics, OpenRunMetrics, add_key_age, new_registry
 from agent_runner.infra.postgres_runs import Pool, PostgresRuns, RunLimits, migrate
 from agent_runner.infra.rest import add_metrics, create_app
-from agent_runner.infra.rest_approvals import add_approval_routes
+from agent_runner.infra.rest_console import add_console_routes
 from agent_runner.infra.ticket_webhook import TicketWebhook
 from agent_runner.runs.approve import ApproveTickets
+from agent_runner.runs.history import RunHistory
 from agent_runner.runs.manage import ManageRuns
 from agent_runner.runs.work import Patience, WorkOnRuns
 from agent_runner.unavailable import UnavailableError
@@ -88,8 +89,9 @@ def run_api(config: Config, stop: Event) -> None:
             config.limits.open_runs_per_team,
             creates_tickets=bool(read_optional_secret(config.tickets.url_env)),
         )
-        app = create_app(manager, keys, config.llm_gateway.default_model, [runs.ping])
-        add_approval_routes(app, ApproveTickets(runs), ConsoleSessions(team_manager))
+        history = RunHistory(runs)
+        app = create_app(manager, history, keys, config.llm_gateway.default_model, [runs.ping])
+        add_console_routes(app, ApproveTickets(runs), history, ConsoleSessions(team_manager))
         registry = new_registry()
         add_metrics(app, HttpMetrics(registry), registry)
         add_key_age(keys.age_seconds, registry)
@@ -147,8 +149,10 @@ def run_worker(config: Config, stop: Event) -> None:
     ):
         runs = PostgresRuns(pool, _run_limits(config))
         knowledge = KnowledgeBase(knowledge_base)
-        services = Services(GatewayModel(gateway), knowledge, knowledge, runs, stop)
-        job = DraftTicket(services, saver, Delegation(config.limits.questions, config.limits.rounds))
+        services = Services(GatewayModel(gateway), knowledge, knowledge, runs, runs, stop)
+        job = DraftTicket(
+            services, saver, Delegation(config.limits.questions, config.limits.rounds, config.limits.earlier_runs)
+        )
         registry = new_registry()
         work = WorkOnRuns(
             CountedQueue(runs, registry),

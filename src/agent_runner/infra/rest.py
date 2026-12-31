@@ -15,7 +15,14 @@ from prometheus_client import CONTENT_TYPE_LATEST, CollectorRegistry, generate_l
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.exceptions import HTTPException
 
-from agent_runner.runs.manage import NewRun, NoTicketSystemError, SensitiveGoalError, TooManyRunsError
+from agent_runner.runs.history import Page, Wanted
+from agent_runner.runs.manage import (
+    NewRun,
+    NotEndedError,
+    NoTicketSystemError,
+    SensitiveGoalError,
+    TooManyRunsError,
+)
 from agent_runner.runs.run import Decision, Reason, Requester, Run, Status
 from agent_runner.unavailable import UnavailableError
 
@@ -36,6 +43,18 @@ class Manager(Protocol):
 
     def cancel(self, team_id: UUID, run_id: UUID) -> Run | None:
         """End the team's run and return it."""
+        ...
+
+    def delete(self, team_id: UUID, run_id: UUID) -> bool:
+        """Remove the text of the team's run; False if it has none such."""
+        ...
+
+
+class History(Protocol):
+    """Lists a team's runs."""
+
+    def of_team(self, team_id: UUID, wanted: Wanted) -> Page:
+        """Return a page of them, the newest first."""
         ...
 
 
@@ -141,6 +160,30 @@ class RunBody(_Shown):
     steps: list[StepBody]
 
 
+class ListedRunBody(_Shown):
+    """A run in a list; ask for the run itself to get its ticket and steps."""
+
+    id: UUID
+    status: Status
+    reason: Reason | None
+    goal: str
+    model: str
+    created_at: datetime
+    started_at: datetime | None
+    ended_at: datetime | None
+    steps_taken: int
+    tokens_used: int
+    create_ticket: bool
+    ticket_url: str | None
+
+
+class RunsBody(_Shown):
+    """A page of at most 50 runs, the newest first; send next_before as before to get the next, null if none."""
+
+    runs: list[ListedRunBody]
+    next_before: UUID | None
+
+
 class StatusBody(BaseModel):
     """The answer of the health routes."""
 
@@ -175,11 +218,14 @@ _bearer = HTTPBearer(auto_error=False, description="a team's API key")
 _ERRORS: dict[int | str, dict[str, Any]] = {"default": {"model": ErrorBody, "description": "Any error"}}
 
 
-def create_app(manager: Manager, keys: Keys, default_model: str, checks: Sequence[Callable[[], None]]) -> FastAPI:
+def create_app(
+    manager: Manager, history: History, keys: Keys, default_model: str, checks: Sequence[Callable[[], None]]
+) -> FastAPI:
     """Return the API; checks raise UnavailableError while something it needs is down."""
     app = FastAPI(title="Switchyard agent runner", version="1", redoc_url=None, responses=_ERRORS)
     _add_error_handlers(app)
-    _add_run_routes(app, manager, keys, default_model)
+    _add_run_error_handlers(app)
+    _add_run_routes(app, manager, history, keys, default_model)
 
     @app.get("/health")
     def health() -> StatusBody:
@@ -198,7 +244,7 @@ def create_app(manager: Manager, keys: Keys, default_model: str, checks: Sequenc
     return app
 
 
-def _add_run_routes(app: FastAPI, manager: Manager, keys: Keys, default_model: str) -> None:
+def _add_run_routes(app: FastAPI, manager: Manager, history: History, keys: Keys, default_model: str) -> None:
     def key_holder(credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)]) -> Requester:
         if not keys.loaded:
             raise UnavailableError
@@ -221,6 +267,13 @@ def _add_run_routes(app: FastAPI, manager: Manager, keys: Keys, default_model: s
         )
         return RunBody.model_validate(run)
 
+    @app.get("/v1/agents/runs")
+    def list_runs(
+        requester: Annotated[Requester, Depends(key_holder)], status: Status | None = None, before: UUID | None = None
+    ) -> RunsBody:
+        """List the team's runs."""
+        return RunsBody.model_validate(history.of_team(requester.team_id, Wanted(status, before)))
+
     @app.get("/v1/agents/runs/{run_id}")
     def show(run_id: UUID, requester: Annotated[Requester, Depends(key_holder)]) -> RunBody:
         """Return a run of the team, with its steps so far."""
@@ -233,6 +286,15 @@ def _add_run_routes(app: FastAPI, manager: Manager, keys: Keys, default_model: s
         A run that has ended, or whose ticket is approved, stays as it is.
         """
         return _found(manager.cancel(requester.team_id, run_id))
+
+    @app.delete("/v1/agents/runs/{run_id}", status_code=204)
+    def delete(run_id: UUID, requester: Annotated[Requester, Depends(key_holder)]) -> None:
+        """Delete the goal and the ticket of a run that has ended; the team's later runs do not know of it.
+
+        What it used stays on record, and who decided about its ticket.
+        """
+        if not manager.delete(requester.team_id, run_id):
+            raise _NoSuchRunError
 
 
 def _found(run: Run | None) -> RunBody:
@@ -276,25 +338,6 @@ def _add_error_handlers(app: FastAPI) -> None:
         fields = sorted({".".join(str(part) for part in e["loc"][1:]) or "body" for e in error.errors()})
         return error_response(400, f"invalid: {', '.join(fields)}", "invalid_request")
 
-    @app.exception_handler(SensitiveGoalError)
-    def sensitive(_: Request, error: SensitiveGoalError) -> Response:
-        return error_response(
-            400, f"the goal holds sensitive data, leave it out: {', '.join(error.kinds)}", "sensitive_goal"
-        )
-
-    @app.exception_handler(NoTicketSystemError)
-    def no_ticket_system(_: Request, __: NoTicketSystemError) -> Response:
-        return error_response(400, "tickets cannot be created: no ticket system is set up", "no_ticket_system")
-
-    @app.exception_handler(TooManyRunsError)
-    def too_many(_: Request, __: TooManyRunsError) -> Response:
-        message = "the team has too many runs that have not ended"
-        return error_response(429, message, "too_many_runs", {"Retry-After": _RETRY_AFTER_SECONDS})
-
-    @app.exception_handler(_NoSuchRunError)
-    def no_such_run(_: Request, __: _NoSuchRunError) -> Response:
-        return error_response(404, "no such run", "not_found")
-
     @app.exception_handler(_InvalidKeyError)
     def invalid_key(_: Request, __: _InvalidKeyError) -> Response:
         return error_response(401, "a valid API key is required", "invalid_api_key", {"WWW-Authenticate": "Bearer"})
@@ -313,3 +356,30 @@ def _add_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(Exception)
     def unexpected(_: Request, __: Exception) -> Response:
         return error_response(500, "internal error", "internal_error")
+
+
+def _add_run_error_handlers(app: FastAPI) -> None:
+    """Map what can go wrong with a run's own request."""
+
+    @app.exception_handler(SensitiveGoalError)
+    def sensitive(_: Request, error: SensitiveGoalError) -> Response:
+        return error_response(
+            400, f"the goal holds sensitive data, leave it out: {', '.join(error.kinds)}", "sensitive_goal"
+        )
+
+    @app.exception_handler(NoTicketSystemError)
+    def no_ticket_system(_: Request, __: NoTicketSystemError) -> Response:
+        return error_response(400, "tickets cannot be created: no ticket system is set up", "no_ticket_system")
+
+    @app.exception_handler(TooManyRunsError)
+    def too_many(_: Request, __: TooManyRunsError) -> Response:
+        message = "the team has too many runs that have not ended"
+        return error_response(429, message, "too_many_runs", {"Retry-After": _RETRY_AFTER_SECONDS})
+
+    @app.exception_handler(NotEndedError)
+    def not_ended(_: Request, __: NotEndedError) -> Response:
+        return error_response(409, "the run has not ended: cancel it first", "not_ended")
+
+    @app.exception_handler(_NoSuchRunError)
+    def no_such_run(_: Request, __: _NoSuchRunError) -> Response:
+        return error_response(404, "no such run", "not_found")

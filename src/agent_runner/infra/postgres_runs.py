@@ -17,8 +17,20 @@ from psycopg_pool import ConnectionPool
 from yoyo import get_backend, read_migrations
 
 from agent_runner.runs.approve import Approver, NoSuchRunError, NotWaitingError, WaitingTicket
-from agent_runner.runs.manage import NewRun, TooManyRunsError
-from agent_runner.runs.run import Approval, Decision, Reason, Run, RunFailedError, Source, Status, Step, Ticket
+from agent_runner.runs.history import ListedRun, Wanted
+from agent_runner.runs.manage import NewRun, NotEndedError, TooManyRunsError
+from agent_runner.runs.run import (
+    Approval,
+    Decision,
+    EarlierRun,
+    Reason,
+    Run,
+    RunFailedError,
+    Source,
+    Status,
+    Step,
+    Ticket,
+)
 from agent_runner.runs.work import HeldRun, HoldLostError
 from agent_runner.unavailable import UnavailableError
 
@@ -29,6 +41,10 @@ _MIGRATION_LOCK = 0x6167656E74  # "agent"
 _LOCK_POLL_SECONDS = 0.2
 # Well within a Prometheus scrape, which would otherwise lose every metric.
 _COUNT_TIMEOUT_SECONDS = 2
+# How many of a team's newest finished runs are compared, so that a long history cannot slow a run down.
+_COMPARED_RUNS = 1000
+# The share of words two goals have in common above which they are alike: more than one in four.
+_ALIKE = 0.25
 # LangGraph's tables with rows of a run.
 _CHECKPOINT_TABLES = ("checkpoints", "checkpoint_blobs", "checkpoint_writes")
 
@@ -65,7 +81,11 @@ def _taken(connection: psycopg.Connection[DictRow]) -> bool:
 
 
 class PostgresRuns:
-    """Implements runs.manage.Runs, runs.approve.WaitingTickets, runs.work.Queue and agents.crew.StepLog."""
+    """Every run, for all who use them.
+
+    Implements runs.manage.Runs, runs.history.KeptRuns, runs.approve.WaitingTickets, runs.work.Queue,
+    agents.crew.Memory and agents.crew.StepLog.
+    """
 
     def __init__(self, pool: Pool, limits: RunLimits) -> None:
         self._pool = pool
@@ -125,7 +145,7 @@ class PostgresRuns:
                 """
                 SELECT id, status, reason, goal, model, created_at, started_at, ended_at,
                        steps_taken, tokens_used, create_ticket, ticket, ticket_url, decide_by, decision, decided_at
-                FROM runs WHERE id = %s AND team_id = %s
+                FROM runs WHERE id = %s AND team_id = %s AND deleted_at IS NULL
                 """,
                 (run_id, team_id),
             ).fetchone()
@@ -162,7 +182,56 @@ class PostgresRuns:
             if cancelled.rowcount:
                 _forget(connection, run_id)
 
+    def delete(self, team_id: UUID, run_id: UUID) -> bool:
+        """Remove the text of the team's run; False if it has none such, NotEndedError while it is open."""
+        with self._transaction() as connection:
+            deleted = connection.execute(
+                """
+                UPDATE runs SET deleted_at = now(), goal = '', ticket = NULL, idempotency_key = NULL
+                WHERE id = %s AND team_id = %s AND deleted_at IS NULL AND ended_at IS NOT NULL
+                """,
+                (run_id, team_id),
+            )
+        if deleted.rowcount:
+            return True
+        if self.find(team_id, run_id):
+            raise NotEndedError
+        return False
+
+    def list_of_team(self, team_id: UUID, wanted: Wanted, limit: int) -> Sequence[ListedRun]:
+        """Return the team's runs, the newest first, without those it deleted."""
+        return self._list(team_id, wanted, limit, with_deleted=False)
+
     # ---- For approvers ------------------------------------------------------
+
+    def list_of_all(self, team_id: UUID | None, wanted: Wanted, limit: int) -> Sequence[ListedRun]:
+        """Return every team's runs, or one team's, the newest first, with those it deleted."""
+        return self._list(team_id, wanted, limit, with_deleted=True)
+
+    def _list(self, team_id: UUID | None, wanted: Wanted, limit: int, *, with_deleted: bool) -> Sequence[ListedRun]:
+        with self._transaction() as connection:
+            rows = connection.execute(
+                """
+                SELECT id, team_id, status, reason, CASE WHEN deleted_at IS NULL THEN goal END AS goal, model,
+                       created_at, started_at, ended_at, steps_taken, tokens_used, create_ticket, decision,
+                       decided_by_email AS decided_by, ticket_url
+                FROM runs
+                WHERE (%(team_id)s::uuid IS NULL OR team_id = %(team_id)s)
+                    AND (%(status)s::text IS NULL OR status = %(status)s)
+                    AND (%(with_deleted)s OR deleted_at IS NULL)
+                    AND (%(before)s::uuid IS NULL
+                         OR (created_at, id) < (SELECT created_at, id FROM runs WHERE id = %(before)s))
+                ORDER BY created_at DESC, id DESC LIMIT %(limit)s
+                """,
+                {
+                    "team_id": team_id,
+                    "status": wanted.status,
+                    "before": wanted.before,
+                    "with_deleted": with_deleted,
+                    "limit": limit,
+                },
+            ).fetchall()
+        return [_read_listed(row) for row in rows]
 
     def list_waiting(self, limit: int) -> Sequence[WaitingTicket]:
         """Return the tickets that wait for a decision, the oldest first."""
@@ -322,6 +391,40 @@ class PostgresRuns:
 
     # ---- For the agents -----------------------------------------------------
 
+    def recall(self, run: HeldRun, most: int) -> Sequence[EarlierRun]:
+        """Return finished runs with a goal like the run's, the likest first.
+
+        The run's own row says whose they are: nothing a model or a file says can name another team.
+        """
+        with self._transaction() as connection:
+            rows = connection.execute(
+                """
+                WITH current AS (
+                    SELECT team_id, tsvector_to_array(to_tsvector('english', goal)) AS words
+                    FROM runs WHERE id = %(id)s
+                ), newest AS (
+                    SELECT goal, ticket, created_at FROM runs
+                    WHERE team_id = (SELECT team_id FROM current)
+                        AND status = 'succeeded' AND deleted_at IS NULL AND id <> %(id)s
+                    ORDER BY created_at DESC LIMIT %(compared)s
+                ), earlier AS (
+                    SELECT DISTINCT ON (goal) *,
+                           tsvector_to_array(to_tsvector('english', concat_ws(' ', goal, ticket->>'title'))) AS words
+                    FROM newest ORDER BY goal, created_at DESC
+                )
+                SELECT earlier.goal, earlier.ticket
+                FROM current, earlier, LATERAL (
+                    SELECT 2.0 * count(*) / greatest(cardinality(current.words) + cardinality(earlier.words), 1)
+                        AS likeness
+                    FROM unnest(current.words) AS word WHERE word = ANY (earlier.words)
+                ) AS compared
+                WHERE likeness > %(alike)s
+                ORDER BY likeness DESC, earlier.created_at DESC LIMIT %(most)s
+                """,
+                {"id": run.id, "compared": _COMPARED_RUNS, "alike": _ALIKE, "most": most},
+            ).fetchall()
+        return [_read_earlier(row["goal"], _read_ticket(row["ticket"])) for row in rows]
+
     def begin_step(self, run: HeldRun, agent: str, action: str) -> int:
         """Count and record a step before it is taken, unless the run may take no more; return its number."""
         with self._transaction() as connection:
@@ -384,6 +487,19 @@ def _forget(connection: psycopg.Connection[DictRow], run_id: UUID) -> None:
 
 def _read_ticket(stored: DictRow) -> Ticket:
     return Ticket(stored["title"], stored["body"], tuple(Source(**source) for source in stored["sources"]))
+
+
+def _read_earlier(goal: str, ticket: Ticket) -> EarlierRun:
+    return EarlierRun(goal, ticket.title, tuple(dict.fromkeys(source.document for source in ticket.sources)))
+
+
+def _read_listed(row: DictRow) -> ListedRun:
+    shown: dict[str, Any] = row | {
+        "status": Status(row["status"]),
+        "reason": Reason(row["reason"]) if row["reason"] else None,
+        "decision": Decision(row["decision"]) if row["decision"] else None,
+    }
+    return ListedRun(**shown)
 
 
 def _read_approval(decide_by: datetime | None, decision: str | None, decided_at: datetime | None) -> Approval | None:

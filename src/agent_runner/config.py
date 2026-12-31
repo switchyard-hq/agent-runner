@@ -95,6 +95,7 @@ class Limits(_Settings):
     pickups: Count
     questions: Count
     rounds: Count
+    earlier_runs: Annotated[int, Field(ge=0)]
 
 
 class Config(_Settings):

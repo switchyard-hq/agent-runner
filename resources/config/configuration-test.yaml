@@ -62,3 +62,4 @@ limits:
   questions: 4
   # ...and how many times they may do so.
   rounds: 2
+  earlier_runs: 3
