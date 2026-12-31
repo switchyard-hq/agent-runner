@@ -1,5 +1,6 @@
 """Turns another service's refusal into what it means for a run."""
 
+import logging
 from collections.abc import Mapping
 
 import httpx
@@ -7,6 +8,7 @@ import httpx
 from agent_runner.runs.run import Reason, RunFailedError
 from agent_runner.unavailable import UnavailableError
 
+_LOG = logging.getLogger(__name__)
 # Refusals that waiting would not change, by their code.
 _FINAL = {"budget_exceeded": Reason.BUDGET_EXCEEDED, "key_not_active": Reason.KEY_NOT_ACTIVE}
 
@@ -22,6 +24,8 @@ def send(client: httpx.Client, path: str, body: Mapping[str, object]) -> httpx.R
     if reason := _FINAL.get(_code(response)):
         raise RunFailedError(reason)
     # A 401 is about the service token: ours to fix, not the run's end.
+    if response.status_code == httpx.codes.UNAUTHORIZED:
+        _LOG.error("%s refused the service token", client.base_url.host)
     if response.is_server_error or response.status_code in {httpx.codes.TOO_MANY_REQUESTS, httpx.codes.UNAUTHORIZED}:
         raise UnavailableError(_retry_after(response))
     raise RunFailedError(Reason.MODEL_REFUSED)

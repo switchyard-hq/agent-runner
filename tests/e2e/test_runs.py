@@ -91,3 +91,6 @@ def test_the_api_reports_its_health_and_the_queue(system: System) -> None:
     assert system.http.get("/health").json() == {"status": "ok"}
     assert 'switchyard_agent_open_runs{status="queued"} 1.0' in system.http.get("/metrics").text
     assert system.http.get("/nowhere").json()["error"]["code"] == "not_found"
+    response = system.http.delete("/health")
+    assert (response.status_code, response.json()["error"]["code"]) == (405, "method_not_allowed")
+    assert "GET" in response.headers["Allow"]
