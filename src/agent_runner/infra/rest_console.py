@@ -1,4 +1,7 @@
-"""The approvers' routes. They open to a person signed in to the console, and to no key or token."""
+"""The console's routes: what waits for approval, and every team's runs.
+
+They open to a person signed in to the console, and to no key or token.
+"""
 
 from datetime import datetime
 from enum import StrEnum
@@ -14,7 +17,8 @@ from starlette.responses import JSONResponse
 from agent_runner.infra.console_sessions import Person
 from agent_runner.infra.rest import TicketBody, error_response
 from agent_runner.runs.approve import Approver, ApproveTickets, NoSuchRunError, NotWaitingError
-from agent_runner.runs.run import Decision
+from agent_runner.runs.history import RunHistory, Wanted
+from agent_runner.runs.run import Decision, Reason, Status
 
 # Holds the session of a person signed in to the console; team-manager sets it.
 _session_cookie = APIKeyCookie(
@@ -50,6 +54,37 @@ class ApprovalsBody(BaseModel):
     approvals: list[WaitingTicketBody]
 
 
+class RecordedRunBody(BaseModel):
+    """A run of any team, and who decided about its ticket; goal is null once its team has deleted it."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    team_id: UUID
+    status: Status
+    reason: Reason | None
+    goal: str | None
+    model: str
+    created_at: datetime
+    started_at: datetime | None
+    ended_at: datetime | None
+    steps_taken: int
+    tokens_used: int
+    create_ticket: bool
+    decision: Decision | None
+    decided_by: str | None
+    ticket_url: str | None
+
+
+class HistoryBody(BaseModel):
+    """A page of at most 50 runs, the newest first; send next_before as before to get the next, null if none."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    runs: list[RecordedRunBody]
+    next_before: UUID | None
+
+
 class Choice(StrEnum):
     """What a person can decide."""
 
@@ -77,11 +112,11 @@ class _RefusedError(Exception):
 def _check_person(request: Request, session: str | None, sessions: Sessions) -> Approver:
     """Return the person signed in, if they may decide."""
     if "Authorization" in request.headers:
-        raise _RefusedError(403, "forbidden", "approvals need a person: sign in with your own account")
+        raise _RefusedError(403, "forbidden", "this needs a person: sign in with your own account")
     person = sessions.person_of(session) if session else None
     if person is None:
         raise _RefusedError(401, "unauthorized", "sign in")
-    # Members may not even look: the tickets come from every team's files.
+    # Members may not even look: goals and tickets come from every team's files.
     if person.role not in _MAY_DECIDE:
         raise _RefusedError(403, "forbidden", "only an approver or an admin may do this")
     # The browser sends the cookie by itself, so check that this site sent the request.
@@ -90,7 +125,7 @@ def _check_person(request: Request, session: str | None, sessions: Sessions) -> 
     return Approver(person.id, person.email)
 
 
-def add_approval_routes(app: FastAPI, tickets: ApproveTickets, sessions: Sessions) -> None:
+def add_console_routes(app: FastAPI, tickets: ApproveTickets, history: RunHistory, sessions: Sessions) -> None:
     """Add the routes under /admin/v1/agents/, for approvers and admins."""
 
     def approver(request: Request, session: Annotated[str | None, Depends(_session_cookie)]) -> Approver:
@@ -121,5 +156,10 @@ def add_approval_routes(app: FastAPI, tickets: ApproveTickets, sessions: Session
         """Have the ticket created as it was shown, or end the run without it. A decision is final."""
         decision = Decision.APPROVED if request.decision is Choice.APPROVE else Decision.REJECTED
         tickets.decide(run_id, decision, person)
+
+    @routes.get("/runs", dependencies=[Depends(approver)])
+    def list_runs(team_id: UUID | None = None, status: Status | None = None, before: UUID | None = None) -> HistoryBody:
+        """List the runs of every team, or of one."""
+        return HistoryBody.model_validate(history.of_all(team_id, Wanted(status, before)))
 
     app.include_router(routes)

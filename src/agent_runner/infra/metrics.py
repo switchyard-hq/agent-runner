@@ -8,6 +8,7 @@ from prometheus_client import CollectorRegistry, Counter, Gauge, GCCollector, Hi
 from prometheus_client.core import GaugeMetricFamily
 from prometheus_client.registry import Collector
 
+from agent_runner.agents.crew import MODEL, SEARCH, StepLog
 from agent_runner.runs.run import Reason, Status, Ticket
 from agent_runner.runs.work import HeldRun, Queue
 from agent_runner.unavailable import UnavailableError
@@ -156,3 +157,28 @@ class CountedQueue:
     def forget_if_ended(self, run_id: UUID) -> None:
         """Delete what is kept to resume the run, if it has ended."""
         self._queue.forget_if_ended(run_id)
+
+
+class CountedSteps:
+    """A StepLog that counts steps, which tells agents at work from stuck ones."""
+
+    def __init__(self, steps: StepLog, registry: CollectorRegistry) -> None:
+        self._steps = steps
+        self._taken = Counter(
+            f"{_OWN_PREFIX}steps",
+            "Steps the agents began: model calls and searches.",
+            ["action"],
+            registry=registry,
+        )
+        for action in (MODEL, SEARCH):
+            self._taken.labels(action)
+
+    def begin_step(self, run: HeldRun, agent: str, action: str) -> int:
+        """Record a step before it is taken, unless the run may take no more; return its number."""
+        number = self._steps.begin_step(run, agent, action)
+        self._taken.labels(action).inc()
+        return number
+
+    def end_step(self, run: HeldRun, number: int, tokens: int) -> None:
+        """Record that a step is done, and what it used."""
+        self._steps.end_step(run, number, tokens)

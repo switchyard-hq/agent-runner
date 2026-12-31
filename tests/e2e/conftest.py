@@ -52,10 +52,11 @@ class System:
         return run
 
     def browse(self, method: str, path: str = "", *, role: str = "approver", **request: Any) -> httpx.Response:  # noqa: ANN401
-        """Call the approvals API as the console does, for someone signed in."""
+        """Call the console's API as the console does, for someone signed in; to is approvals or runs."""
         site = request.pop("site", "same-origin")
+        to = request.pop("to", "approvals")
         headers = {"Cookie": f"switchyard_session=session-of-{role}", "Sec-Fetch-Site": site}
-        return self.http.request(method, f"/admin/v1/agents/approvals{path}", headers=headers, **request)
+        return self.http.request(method, f"/admin/v1/agents/{to}{path}", headers=headers, **request)
 
     def decide(self, run: dict[str, Any], decision: str, *, role: str = "approver", **request: Any) -> httpx.Response:  # noqa: ANN401
         return self.browse("POST", f"/{run['id']}", role=role, json={"decision": decision}, **request)

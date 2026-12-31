@@ -100,6 +100,15 @@ class Step:
 
 
 @dataclass(frozen=True, slots=True)
+class EarlierRun:
+    """What a team's next run may know of a finished one. Not what it found: files change since."""
+
+    goal: str
+    ticket_title: str
+    documents: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class Run:
     """A run as its team sees it."""
 

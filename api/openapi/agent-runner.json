@@ -69,6 +69,73 @@
             }
           }
         }
+      },
+      "get": {
+        "summary": "List Runs",
+        "description": "List the team's runs.",
+        "operationId": "list_runs_v1_agents_runs_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/Status"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Before"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunsBody"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Any error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/v1/agents/runs/{run_id}": {
@@ -103,6 +170,43 @@
                 }
               }
             }
+          },
+          "default": {
+            "description": "Any error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Delete",
+        "description": "Delete the goal and the ticket of a run that has ended; the team's later runs do not know of it.\n\nWhat it used stays on record, and who decided about its ticket.",
+        "operationId": "delete_v1_agents_runs__run_id__delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Run Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
           },
           "default": {
             "description": "Any error",
@@ -303,6 +407,92 @@
           }
         }
       }
+    },
+    "/admin/v1/agents/runs": {
+      "get": {
+        "summary": "List Runs",
+        "description": "List the runs of every team, or of one.",
+        "operationId": "list_runs_admin_v1_agents_runs_get",
+        "security": [
+          {
+            "ConsoleSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "team_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Team Id"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/Status"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Before"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HistoryBody"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Any error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -432,6 +622,135 @@
         "title": "ErrorDetail",
         "description": "What went wrong, in OpenAI's words."
       },
+      "HistoryBody": {
+        "properties": {
+          "runs": {
+            "items": {
+              "$ref": "#/components/schemas/RecordedRunBody"
+            },
+            "type": "array",
+            "title": "Runs"
+          },
+          "next_before": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Before"
+          }
+        },
+        "type": "object",
+        "required": [
+          "runs",
+          "next_before"
+        ],
+        "title": "HistoryBody",
+        "description": "A page of at most 50 runs, the newest first; send next_before as before to get the next, null if none."
+      },
+      "ListedRunBody": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "status": {
+            "$ref": "#/components/schemas/Status"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Reason"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "goal": {
+            "type": "string",
+            "title": "Goal"
+          },
+          "model": {
+            "type": "string",
+            "title": "Model"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "ended_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ended At"
+          },
+          "steps_taken": {
+            "type": "integer",
+            "title": "Steps Taken"
+          },
+          "tokens_used": {
+            "type": "integer",
+            "title": "Tokens Used"
+          },
+          "create_ticket": {
+            "type": "boolean",
+            "title": "Create Ticket"
+          },
+          "ticket_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ticket Url"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "status",
+          "reason",
+          "goal",
+          "model",
+          "created_at",
+          "started_at",
+          "ended_at",
+          "steps_taken",
+          "tokens_used",
+          "create_ticket",
+          "ticket_url"
+        ],
+        "title": "ListedRunBody",
+        "description": "A run in a list; ask for the run itself to get its ticket and steps."
+      },
       "Reason": {
         "type": "string",
         "enum": [
@@ -452,6 +771,141 @@
         ],
         "title": "Reason",
         "description": "Why a run failed."
+      },
+      "RecordedRunBody": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "team_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Team Id"
+          },
+          "status": {
+            "$ref": "#/components/schemas/Status"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Reason"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "goal": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Goal"
+          },
+          "model": {
+            "type": "string",
+            "title": "Model"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "ended_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ended At"
+          },
+          "steps_taken": {
+            "type": "integer",
+            "title": "Steps Taken"
+          },
+          "tokens_used": {
+            "type": "integer",
+            "title": "Tokens Used"
+          },
+          "create_ticket": {
+            "type": "boolean",
+            "title": "Create Ticket"
+          },
+          "decision": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Decision"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "decided_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided By"
+          },
+          "ticket_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ticket Url"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "team_id",
+          "status",
+          "reason",
+          "goal",
+          "model",
+          "created_at",
+          "started_at",
+          "ended_at",
+          "steps_taken",
+          "tokens_used",
+          "create_ticket",
+          "decision",
+          "decided_by",
+          "ticket_url"
+        ],
+        "title": "RecordedRunBody",
+        "description": "A run of any team, and who decided about its ticket; goal is null once its team has deleted it."
       },
       "RunBody": {
         "properties": {
@@ -581,6 +1035,36 @@
         ],
         "title": "RunBody",
         "description": "A run: its state, what it used, each step, and the ticket once it is drafted.\n\napproval is null until the ticket waits for a person; ticket_url is where it was created, if known."
+      },
+      "RunsBody": {
+        "properties": {
+          "runs": {
+            "items": {
+              "$ref": "#/components/schemas/ListedRunBody"
+            },
+            "type": "array",
+            "title": "Runs"
+          },
+          "next_before": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Before"
+          }
+        },
+        "type": "object",
+        "required": [
+          "runs",
+          "next_before"
+        ],
+        "title": "RunsBody",
+        "description": "A page of at most 50 runs, the newest first; send next_before as before to get the next, null if none."
       },
       "SourceBody": {
         "properties": {

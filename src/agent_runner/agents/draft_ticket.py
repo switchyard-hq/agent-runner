@@ -44,10 +44,11 @@ class _Question(TypedDict):
 
 @dataclass(frozen=True, slots=True)
 class Delegation:
-    """How far work may be handed out: questions at a time, and rounds of them."""
+    """How far work may be handed out: questions at a time, rounds of them, and earlier runs to plan with."""
 
     questions: int
     rounds: int
+    earlier_runs: int
 
 
 class DraftTicket:
@@ -76,7 +77,7 @@ class DraftTicket:
         limits = self._delegation
 
         def supervisor(state: _State) -> dict[str, Any]:
-            questions = plan(crew, state["goal"], limits.questions)
+            questions = plan(crew, state["goal"], crew.recall(limits.earlier_runs), limits.questions)
             return {"open_questions": questions, "asked": questions, "rounds": 1}
 
         def researcher(state: _Question) -> dict[str, Any]:

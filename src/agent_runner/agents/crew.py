@@ -7,13 +7,13 @@ from typing import Any, Protocol, TypedDict
 from uuid import UUID
 
 from agent_runner.agents.replies import RejectedReplyError
-from agent_runner.runs.run import Reason, RunFailedError
+from agent_runner.runs.run import EarlierRun, Reason, RunFailedError
 from agent_runner.runs.work import HeldRun, StoppingError
 
 type Message = dict[str, Any]
 
 SEARCH = "search_knowledge"
-_MODEL = "model"
+MODEL = "model"
 _ATTEMPTS = 2
 
 
@@ -77,6 +77,14 @@ class TextCheck(Protocol):
         ...
 
 
+class Memory(Protocol):
+    """The finished runs of the run's own team."""
+
+    def recall(self, run: HeldRun, most: int) -> Sequence[EarlierRun]:
+        """Return those with a goal like the run's, the likest first."""
+        ...
+
+
 class StepLog(Protocol):
     """Counts and records steps."""
 
@@ -96,6 +104,7 @@ class Services:
     model: Model
     knowledge: Knowledge
     text_check: TextCheck
+    memory: Memory
     steps: StepLog
     stop: Event
 
@@ -109,7 +118,7 @@ class Crew:
 
     def ask(self, agent: str, messages: Sequence[Message], tools: Sequence[Message] = ()) -> Reply:
         """Return the model's reply to the agent."""
-        number = self._begin(agent, _MODEL)
+        number = self._begin(agent, MODEL)
         reply = self._services.model.reply(self._run.key_id, self._run.model, messages, tools)
         self._services.steps.end_step(self._run, number, reply.tokens)
         return reply
@@ -131,6 +140,11 @@ class Crew:
         finding = self._services.knowledge.search(self._run.key_id, question)
         self._services.steps.end_step(self._run, number, 0)
         return finding
+
+    def recall(self, most: int) -> list[EarlierRun]:
+        """Return the team's similar runs, but none the check for sensitive data would refuse today."""
+        earlier = self._services.memory.recall(self._run, most) if most else ()
+        return [run for run in earlier if not self.kinds_in(f"{run.goal}\n\n{run.ticket_title}")]
 
     def kinds_in(self, text: str) -> list[str]:
         """Return the kinds of sensitive data text holds."""
