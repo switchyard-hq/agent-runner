@@ -132,3 +132,5 @@ def test_metrics_count_how_runs_end(system: System) -> None:
     counted = next(line for line in metrics.splitlines() if 'runs_ended_total{result="succeeded"}' in line)
     assert float(counted.split()[-1]) >= 1
     assert 'switchyard_agent_runs_ended_total{result="step_limit"}' in metrics
+    searches = next(line for line in metrics.splitlines() if 'steps_total{action="search_knowledge"}' in line)
+    assert float(searches.split()[-1]) >= 2

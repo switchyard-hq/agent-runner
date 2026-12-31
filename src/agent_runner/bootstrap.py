@@ -21,7 +21,14 @@ from agent_runner.infra.console_sessions import ConsoleSessions
 from agent_runner.infra.gateway_model import GatewayModel
 from agent_runner.infra.key_directory import KeyDirectory
 from agent_runner.infra.knowledge_base import KnowledgeBase
-from agent_runner.infra.metrics import CountedQueue, HttpMetrics, OpenRunMetrics, add_key_age, new_registry
+from agent_runner.infra.metrics import (
+    CountedQueue,
+    CountedSteps,
+    HttpMetrics,
+    OpenRunMetrics,
+    add_key_age,
+    new_registry,
+)
 from agent_runner.infra.postgres_runs import Pool, PostgresRuns, RunLimits, migrate
 from agent_runner.infra.rest import add_metrics, create_app
 from agent_runner.infra.rest_console import add_console_routes
@@ -149,11 +156,11 @@ def run_worker(config: Config, stop: Event) -> None:
     ):
         runs = PostgresRuns(pool, _run_limits(config))
         knowledge = KnowledgeBase(knowledge_base)
-        services = Services(GatewayModel(gateway), knowledge, knowledge, runs, runs, stop)
+        registry = new_registry()
+        services = Services(GatewayModel(gateway), knowledge, knowledge, runs, CountedSteps(runs, registry), stop)
         job = DraftTicket(
             services, saver, Delegation(config.limits.questions, config.limits.rounds, config.limits.earlier_runs)
         )
-        registry = new_registry()
         work = WorkOnRuns(
             CountedQueue(runs, registry),
             job,

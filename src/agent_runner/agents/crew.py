@@ -13,7 +13,7 @@ from agent_runner.runs.work import HeldRun, StoppingError
 type Message = dict[str, Any]
 
 SEARCH = "search_knowledge"
-_MODEL = "model"
+MODEL = "model"
 _ATTEMPTS = 2
 
 
@@ -118,7 +118,7 @@ class Crew:
 
     def ask(self, agent: str, messages: Sequence[Message], tools: Sequence[Message] = ()) -> Reply:
         """Return the model's reply to the agent."""
-        number = self._begin(agent, _MODEL)
+        number = self._begin(agent, MODEL)
         reply = self._services.model.reply(self._run.key_id, self._run.model, messages, tools)
         self._services.steps.end_step(self._run, number, reply.tokens)
         return reply
