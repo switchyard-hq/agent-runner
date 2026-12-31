@@ -214,6 +214,7 @@ The `api` serves `/metrics` on `server.port`, the `worker` on `worker.metrics_po
 |---|---|---|
 | `switchyard_agent_open_runs{status}` | api | runs `queued`, `running` and `waiting_approval`; the api reports them, so a dead worker is noticed |
 | `switchyard_agent_runs_ended_total{result}` | worker | `succeeded`, or the reason of the failure; rejected runs are not counted, as they end in the api |
+| `switchyard_agent_steps_total{action}` | worker | `model` calls and `search_knowledge` begun; none for minutes while runs are open means the agents are stuck |
 | `switchyard_agent_runs_handed_back_total` | worker | runs put back to wait for a service, or because the worker stopped |
 | `switchyard_policy_snapshot_age_seconds` | api | how old the known keys are |
 | `switchyard_http_requests_total{route,method,status}`, `switchyard_http_request_duration_seconds`, `switchyard_inflight_requests` | api | as in every Switchyard service |
