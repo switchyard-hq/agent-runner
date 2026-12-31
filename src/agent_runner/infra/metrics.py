@@ -4,7 +4,7 @@ import logging
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from uuid import UUID
 
-from prometheus_client import CollectorRegistry, Counter, Gauge, GCCollector, Histogram, ProcessCollector
+from prometheus_client import CollectorRegistry, Counter, Gauge, Histogram, ProcessCollector, disable_created_metrics
 from prometheus_client.core import GaugeMetricFamily
 from prometheus_client.registry import Collector
 
@@ -23,10 +23,11 @@ _REQUEST_BUCKETS = (0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60)
 
 
 def new_registry() -> CollectorRegistry:
-    """Return a registry holding the process's own memory, CPU and garbage collection."""
+    """Return a registry holding the process's own memory and CPU."""
+    # Else every counter has a second series, which nothing reads.
+    disable_created_metrics()  # type: ignore[no-untyped-call]
     registry = CollectorRegistry()
     ProcessCollector(registry=registry)
-    GCCollector(registry=registry)
     return registry
 
 
@@ -93,7 +94,7 @@ class OpenRunMetrics(_ReadWhenAsked):
         try:
             counts = self._count_open()
         except UnavailableError:
-            _LOG.warning("open runs not counted")
+            _LOG.warning("open runs not counted", exc_info=True)
             return
         runs = GaugeMetricFamily(f"{_OWN_PREFIX}open_runs", "Runs that have not ended, by status.", labels=["status"])
         for status in (Status.QUEUED, Status.RUNNING, Status.WAITING_APPROVAL):

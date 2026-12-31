@@ -181,7 +181,7 @@ class WorkOnRuns:
                     if not self._queue.extend(run, self._patience.hold_seconds):
                         return
                 except UnavailableError:
-                    _LOG.warning("hold not extended", extra={"run_id": str(run.id)})
+                    _LOG.warning("hold not extended", extra={"run_id": str(run.id)}, exc_info=True)
 
         keeper = Thread(target=beat)
         keeper.start()

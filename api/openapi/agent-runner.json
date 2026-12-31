@@ -976,6 +976,17 @@
             "type": "boolean",
             "title": "Create Ticket"
           },
+          "ticket_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ticket Url"
+          },
           "ticket": {
             "anyOf": [
               {
@@ -995,17 +1006,6 @@
                 "type": "null"
               }
             ]
-          },
-          "ticket_url": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Ticket Url"
           },
           "steps": {
             "items": {
@@ -1028,9 +1028,9 @@
           "steps_taken",
           "tokens_used",
           "create_ticket",
+          "ticket_url",
           "ticket",
           "approval",
-          "ticket_url",
           "steps"
         ],
         "title": "RunBody",

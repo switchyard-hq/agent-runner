@@ -1,5 +1,6 @@
 """Creates tickets by calling the address the operator set, behind which any ticket system can be."""
 
+import logging
 from dataclasses import asdict
 from uuid import UUID
 
@@ -8,6 +9,7 @@ import httpx
 from agent_runner.runs.run import Reason, RunFailedError, Ticket
 from agent_runner.unavailable import UnavailableError
 
+_LOG = logging.getLogger(__name__)
 _LONGEST_URL = 2000
 # Answers after which trying again can help. 401 and 403: the token is the operator's to fix.
 _PASSING = {
@@ -37,6 +39,7 @@ class TicketWebhook:
         except httpx.TransportError as err:
             raise UnavailableError from err
         if response.is_server_error or response.status_code in _PASSING:
+            _LOG.warning("the ticket system answered %d", response.status_code)
             raise UnavailableError
         if not response.is_success:
             raise RunFailedError(Reason.TICKET_REFUSED)

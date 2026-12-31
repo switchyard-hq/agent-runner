@@ -1,7 +1,7 @@
 """The HTTP API. Errors have OpenAI's shape, like the gateway's."""
 
 import logging
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from datetime import datetime
 from time import perf_counter
 from typing import Annotated, Any, Protocol
@@ -137,29 +137,6 @@ class StepBody(_Shown):
     duration_ms: int | None
 
 
-class RunBody(_Shown):
-    """A run: its state, what it used, each step, and the ticket once it is drafted.
-
-    approval is null until the ticket waits for a person; ticket_url is where it was created, if known.
-    """
-
-    id: UUID
-    status: Status
-    reason: Reason | None
-    goal: str
-    model: str
-    created_at: datetime
-    started_at: datetime | None
-    ended_at: datetime | None
-    steps_taken: int
-    tokens_used: int
-    create_ticket: bool
-    ticket: TicketBody | None
-    approval: ApprovalBody | None
-    ticket_url: str | None
-    steps: list[StepBody]
-
-
 class ListedRunBody(_Shown):
     """A run in a list; ask for the run itself to get its ticket and steps."""
 
@@ -175,6 +152,17 @@ class ListedRunBody(_Shown):
     tokens_used: int
     create_ticket: bool
     ticket_url: str | None
+
+
+class RunBody(ListedRunBody):
+    """A run: its state, what it used, each step, and the ticket once it is drafted.
+
+    approval is null until the ticket waits for a person; ticket_url is where it was created, if known.
+    """
+
+    ticket: TicketBody | None
+    approval: ApprovalBody | None
+    steps: list[StepBody]
 
 
 class RunsBody(_Shown):
@@ -324,7 +312,7 @@ def add_metrics(app: FastAPI, observer: RequestObserver, registry: CollectorRegi
         return Response(generate_latest(registry), media_type=CONTENT_TYPE_LATEST)
 
 
-def error_response(status: int, message: str, code: str, headers: dict[str, str] | None = None) -> JSONResponse:
+def error_response(status: int, message: str, code: str, headers: Mapping[str, str] | None = None) -> JSONResponse:
     """Return an error in OpenAI's shape."""
     kind = "server_error" if status >= 500 else "invalid_request_error"  # noqa: PLR2004 - HTTP's own number
     return JSONResponse({"error": {"message": message, "type": kind, "code": code}}, status, headers)
@@ -344,8 +332,8 @@ def _add_error_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(HTTPException)
     def http(_: Request, error: HTTPException) -> Response:
-        code = "not_found" if error.status_code == 404 else "invalid_request"  # noqa: PLR2004 - HTTP's own number
-        return error_response(error.status_code, str(error.detail), code)
+        code = {404: "not_found", 405: "method_not_allowed"}.get(error.status_code, "invalid_request")
+        return error_response(error.status_code, str(error.detail), code, error.headers)
 
     @app.exception_handler(UnavailableError)
     def unavailable(_: Request, error: UnavailableError) -> Response:
