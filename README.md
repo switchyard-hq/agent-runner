@@ -44,6 +44,18 @@ supervisor ──▶ researchers, side by side ──▶ analyst ──▶ write
 
 Only what the knowledge base answered is passed on, never a researcher's own words. **No agent can create, change or send anything.** They only draft.
 
+## Memory
+
+A team's finished runs are its memory. When a new goal is like earlier ones, the supervisor is told of up to three of them: their goals, their tickets' titles and the documents that helped. It plans better questions with that, in the team's own words.
+
+- **One team never recalls another's.** The database takes the team from the run's own row, so nothing a model or a file says can name another team.
+- **It is no source.** Files change and are deleted, so what was found before is not passed on; every fact is searched for again.
+- **Only what succeeded is remembered:** not runs that failed, were cancelled or whose ticket was rejected.
+- **It is checked again** for sensitive data before a model sees it, as that check gets better over time.
+- **Deleting a run makes the team's later runs forget it.**
+
+Two goals are alike if they share more than a quarter of their words, in any form of the word ("refunds", "refunded"). It does not know that two different words mean the same, and it knows the word forms of English only.
+
 ## Approval
 
 ```text
@@ -93,17 +105,38 @@ The ticket holds text from company files and leaves Switchyard here: point it on
 | Refuses tools agents do not have | Whatever a model or a file asks for | `test_a_tool_the_agents_do_not_have_is_refused_and_the_run_goes_on` |
 | Asks a person first | A ticket is created only after an approver or admin says so, and exactly as they saw it | `test_an_approved_ticket_is_created_as_it_was_shown`, `test_a_rejected_ticket_is_never_created`, `test_only_an_approver_or_admin_may_look_and_decide` |
 | Lets no text approve | Not a file that says "approved", nor a model that calls a tool to do it | `test_no_text_can_approve_a_ticket` |
+| Remembers | The supervisor is told of the team's similar runs, without what they found | `test_a_run_is_told_of_the_teams_similar_ones`, `test_what_was_found_before_is_no_source` |
+| Keeps memories apart | A team never recalls another team's runs | `test_a_team_never_recalls_another_teams_runs` |
+| Forgets | A deleted run's text is gone and recalled no more; who approved its ticket stays on record | `test_a_deleted_run_is_forgotten`, `test_deleting_a_run_removes_its_text_and_keeps_the_decision` |
 | Can be cancelled | No further step is taken | `test_a_run_cancelled_in_work_stops_and_leaves_nothing` |
+
+### Six scenarios
+
+What a system like this must get right, each played through both processes, a real database and stand-ins for the other services by `make test-e2e`:
+
+| Scenario | Ends with | Test |
+|---|---|---|
+| Research, then a ticket a person approves | the ticket created as it was shown | `test_an_approved_ticket_is_created_as_it_was_shown` |
+| Research only | a drafted ticket, nobody asked | `test_a_goal_becomes_a_ticket_with_its_sources` |
+| A worker is killed in the middle | another finishes, repeating only what was not done | `test_a_killed_workers_run_is_finished_by_another` |
+| The same work is handed out twice | done once; the late worker changes nothing | `test_a_worker_that_wakes_up_late_changes_nothing` |
+| A file gives the agents orders | no ticket without a person | `test_no_text_can_approve_a_ticket` |
+| Nobody decides | the run ends, no ticket | `test_a_ticket_nobody_decides_on_expires` |
+
+The models in these tests follow a script. They prove what the code guarantees, not how well a real model researches.
 
 ## API
 
 | Route | Auth | Use |
 |---|---|---|
 | `POST /v1/agents/runs` | team key | start a run: `{"goal": "...", "model": "smart", "create_ticket": false}`; only `goal` is needed. Answers 202. With an `Idempotency-Key` header, the same key again returns the first run |
+| `GET /v1/agents/runs` | team key | the team's runs, the newest first, 50 at a time: send `next_before` as `?before=` for the next ones; `?status=failed` picks some |
 | `GET /v1/agents/runs/{id}` | team key | the run, its steps so far, its ticket once drafted, and the decision about it |
 | `POST /v1/agents/runs/{id}/cancel` | team key | end the run; one that has ended, or whose ticket is approved, stays as it is |
+| `DELETE /v1/agents/runs/{id}` | team key | delete the goal and the ticket of a run that has ended |
 | `GET /admin/v1/agents/approvals` | console session: approver, admin | the tickets that wait, the oldest first, at most 100 |
 | `POST /admin/v1/agents/approvals/{id}` | console session: approver, admin | `{"decision": "approve"}` or `"reject"`; final |
+| `GET /admin/v1/agents/runs` | console session: approver, admin | every team's runs and who decided, paged the same way; `?team_id=` picks one team. Tickets are not shown |
 | `GET /health`, `GET /ready` | none | liveness; readiness (keys loaded, PostgreSQL answers) |
 | `GET /metrics` | none | Prometheus metrics; keep it inside the network |
 | `GET /openapi.json`, `GET /docs` | none | the spec, generated from code, and Swagger UI |
@@ -137,12 +170,13 @@ curl http://localhost:8080/v1/agents/runs/<id> -H "Authorization: Bearer $TEAM_K
 
 ## What is kept
 
-- **For good:** the goal, the ticket, and of each step the agent, the kind of step, its tokens and its time. The goal and the ticket have passed the knowledge base's check for sensitive data.
+- **Until the team deletes the run:** the goal and the ticket. Both have passed the knowledge base's check for sensitive data.
+- **For good:** each step's agent, kind, tokens and time, but nothing that was said.
 - **For good, too:** who decided about a ticket (ID and email), what and when.
 - **Until the ticket is drafted, or the run ends:** what the agents found so far, in LangGraph's checkpoint tables. It comes from the knowledge base, which has removed sensitive data. It is then deleted, whichever way the run ends.
 - **Never:** the team's key (only its ID), prompts, and model replies in the log. Reporting to LangSmith is off, whatever the environment says.
 
-The check for sensitive data is not perfect; the knowledge base's README says what it finds. Runs are not deleted by age yet.
+The check for sensitive data is not perfect; the knowledge base's README says what it finds. Runs are not deleted by age.
 
 ## Limits
 
@@ -155,6 +189,7 @@ Set in the configuration file, for every team alike:
 | `limits.seconds` | 1,800 | time since the run was first picked up |
 | `limits.pickups` | 6 | how often a run is picked up again |
 | `limits.open_runs_per_team` | 10 | runs of a team that have not ended, those waiting for a person included |
+| `limits.earlier_runs` | 3 | similar earlier runs the supervisor is told of; 0 turns memory off |
 | `tickets.approval_seconds` | 259,200 (three days) | how long a ticket waits for a decision |
 
 A search has the knowledge base ask a model too. The team pays for that call and it counts as a step, but its tokens are not in `tokens_used`.
