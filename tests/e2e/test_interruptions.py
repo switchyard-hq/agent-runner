@@ -24,7 +24,7 @@ def _until_half_done(system: System, run: dict[str, Any]) -> None:
         asked = system.fake_services.asked_for(run["goal"], "researcher")
         done = [step for step in system.show(run)["steps"] if step["duration_ms"] is not None]
         # The supervisor's one step, and the first researcher's three.
-        return any(a.content["question"] == WHO for a in asked) and len(done) == 4
+        return any(request.content["question"] == WHO for request in asked) and len(done) == 4
 
     system.eventually(half_done, "one researcher done, the other waiting")
 
@@ -37,7 +37,7 @@ def _let_go(system: System, run: dict[str, Any]) -> bool:
 def _researched(system: System, run: dict[str, Any], question: str) -> int:
     """Return how often a question was started on."""
     asked = system.fake_services.asked_for(run["goal"], "researcher")
-    return sum(a.content["question"] == question and a.turn == 1 for a in asked)
+    return sum(request.content["question"] == question and request.turn == 1 for request in asked)
 
 
 def test_a_killed_workers_run_is_finished_by_another(system: System, tmp_path: Path) -> None:

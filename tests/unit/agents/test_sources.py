@@ -5,7 +5,9 @@ from agent_runner.agents.roles import number_sources
 
 
 def finding(answer: str, *quotes: str) -> Finding:
-    citations = [Citation(id=n, document="a.md", section="A", quote=quote) for n, quote in enumerate(quotes, start=1)]
+    citations = [
+        Citation(id=number, document="a.md", section="A", quote=quote) for number, quote in enumerate(quotes, start=1)
+    ]
     return Finding(question="Why?", answer=answer, citations=citations)
 
 

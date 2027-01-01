@@ -95,7 +95,10 @@ class DraftTicket:
             return {"ticket": asdict(write(toolkit, state["goal"], state["findings"]))}
 
         def delegate(state: _State) -> list[Send] | str:
-            tasks = [Send("researcher", _Question(goal=state["goal"], question=q)) for q in state["open_questions"]]
+            tasks = [
+                Send("researcher", _Question(goal=state["goal"], question=question))
+                for question in state["open_questions"]
+            ]
             return tasks or "writer"
 
         graph = StateGraph(_State)

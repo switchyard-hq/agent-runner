@@ -80,7 +80,11 @@ class FakeServices(ThreadingHTTPServer):
 
     def asked_for(self, goal: str, agent: str | None = None) -> list[Asked]:
         """Return the model calls made for a goal, so that tests need not clear what others caused."""
-        return [a for a in list(self.asked) if a.content["goal"] == goal and agent in (None, a.agent)]
+        return [
+            request
+            for request in list(self.asked)
+            if request.content["goal"] == goal and agent in (None, request.agent)
+        ]
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -142,9 +146,9 @@ class _Handler(BaseHTTPRequestHandler):
         return self._answer(200, {"answer": answer, "found": True, "citations": [citation]})
 
     def _chat(self, key_id: str, request: dict[str, Any]) -> None:
-        instructions, content = (m["content"] for m in request["messages"][:2])
+        instructions, content = (message["content"] for message in request["messages"][:2])
         agent = re.findall(r"You are (?:the|an?) (\w+)", instructions)[0]
-        turn = sum(m["role"] == "assistant" for m in request["messages"]) + 1
+        turn = sum(message["role"] == "assistant" for message in request["messages"]) + 1
         asked = Asked(key_id, request["model"], agent, instructions, json.loads(content), turn)
         calls_before = len(self.server.asked_for(asked.content["goal"]))
         self.server.asked.append(asked)

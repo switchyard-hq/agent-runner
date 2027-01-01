@@ -17,7 +17,9 @@ def worker(system: System) -> Iterator[None]:
 @pytest.mark.parametrize("role", ["approver", "admin"])
 def test_an_approved_ticket_is_created_as_it_was_shown(system: System, role: str) -> None:
     run = system.waiting()
-    shown = next(a for a in system.browse("GET", role=role).json()["approvals"] if a["run_id"] == run["id"])
+    shown = next(
+        approval for approval in system.browse("GET", role=role).json()["approvals"] if approval["run_id"] == run["id"]
+    )
     assert (shown["goal"], shown["ticket"]) == (run["goal"], run["ticket"])
     assert (run["ended_at"], run["approval"]["decision"], system.tickets_of(run)) == (None, None, [])
     assert system.saved_progress(run) == 0

@@ -323,7 +323,7 @@ def _add_error_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(RequestValidationError)
     def invalid(_: Request, error: RequestValidationError) -> Response:
-        fields = sorted({".".join(str(part) for part in e["loc"][1:]) or "body" for e in error.errors()})
+        fields = sorted({".".join(str(part) for part in problem["loc"][1:]) or "body" for problem in error.errors()})
         return error_response(400, f"invalid: {', '.join(fields)}", "invalid_request")
 
     @app.exception_handler(_InvalidKeyError)

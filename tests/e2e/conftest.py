@@ -90,7 +90,10 @@ class System:
 
     def saved_progress(self, run: dict[str, Any]) -> int:
         """Return how many rows are kept to resume the run."""
-        counts = (self.query(f"SELECT count(*) FROM {t} WHERE thread_id = %s", run["id"]) for t in CHECKPOINT_TABLES)  # noqa: S608
+        counts = (
+            self.query(f"SELECT count(*) FROM {table} WHERE thread_id = %s", run["id"])  # noqa: S608 - our own names
+            for table in CHECKPOINT_TABLES
+        )
         return sum(int(rows[0][0]) for rows in counts)
 
     @contextmanager

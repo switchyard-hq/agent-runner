@@ -23,6 +23,6 @@ class GatewayModel:
         message = choice["message"]
         # Calls that were cut short carry another finish_reason and must not be run.
         asked = message.get("tool_calls") or [] if choice.get("finish_reason") == "tool_calls" else []
-        calls = tuple(ToolCall(c["id"], c["function"]["name"], c["function"]["arguments"]) for c in asked)
+        calls = tuple(ToolCall(call["id"], call["function"]["name"], call["function"]["arguments"]) for call in asked)
         tokens = (answer.get("usage") or {}).get("total_tokens", 0)
         return Reply(message.get("content") or "", calls, tokens, message)

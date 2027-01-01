@@ -44,7 +44,7 @@ class _SearchArguments(BaseModel):
 def read_questions(raw: str, most: int) -> list[str]:
     """Return the questions handed out, the first ones if there are too many, without repeats."""
     questions = _parse(_Questions, raw).questions
-    return list(dict.fromkeys(_cut(q) for q in questions if q.strip()))[:most]
+    return list(dict.fromkeys(_cut(question) for question in questions if question.strip()))[:most]
 
 
 def read_plan(raw: str, most: int) -> list[str]:

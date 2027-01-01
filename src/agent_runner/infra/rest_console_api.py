@@ -149,7 +149,7 @@ def add_console_routes(app: FastAPI, tickets: ApproveTickets, history: RunHistor
     @routes.get("/approvals", dependencies=[Depends(approver)])
     def list_approvals() -> ApprovalsBody:
         """List the tickets of every team that wait for a decision."""
-        return ApprovalsBody(approvals=[WaitingTicketBody.model_validate(t) for t in tickets.list_waiting()])
+        return ApprovalsBody(approvals=[WaitingTicketBody.model_validate(ticket) for ticket in tickets.list_waiting()])
 
     @routes.post("/approvals/{run_id}", status_code=204)
     def decide(run_id: UUID, request: DecisionRequest, person: Annotated[Approver, Depends(approver)]) -> None:

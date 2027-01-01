@@ -121,7 +121,7 @@ class CountedQueue:
             registry=registry,
         )
         # Present from the start, so that the first run already counts as an increase.
-        for result in (Status.SUCCEEDED, *(r for r in Reason if r is not Reason.REJECTED)):
+        for result in (Status.SUCCEEDED, *(reason for reason in Reason if reason is not Reason.REJECTED)):
             self._ended.labels(result)
 
     def claim(self, hold_seconds: float) -> HeldRun | None:
