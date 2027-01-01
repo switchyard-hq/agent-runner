@@ -5,7 +5,7 @@ from collections.abc import Iterator
 
 import pytest
 from conftest import System
-from neighbours import PEOPLE, TICKET_TOKEN
+from fake_services import PEOPLE, TICKET_TOKEN
 
 
 @pytest.fixture(scope="module", autouse=True)

@@ -5,7 +5,7 @@ from typing import Any
 
 import pytest
 from conftest import System
-from neighbours import PAY
+from fake_services import PAY
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -21,7 +21,7 @@ def _finish(system: System, goal: str, *, team: str = "ops", model: str = "stead
 def _recalled(system: System, goal: str, *, team: str = "ops") -> list[dict[str, Any]]:
     """Run the goal and return what its supervisor was told of earlier runs."""
     _finish(system, goal, team=team)
-    earlier: list[dict[str, Any]] = system.neighbours.asked_for(goal, "supervisor")[-1].content["earlier_runs"]
+    earlier: list[dict[str, Any]] = system.fake_services.asked_for(goal, "supervisor")[-1].content["earlier_runs"]
     return earlier
 
 
@@ -49,9 +49,9 @@ def test_what_was_found_before_is_no_source(system: System) -> None:
     _finish(system, "Describe the greenhouse watering")
     goal = "Describe the greenhouse watering in winter"
     assert _recalled(system, goal)
-    for asked in system.neighbours.asked_for(goal):
+    for asked in system.fake_services.asked_for(goal):
         assert ("earlier_runs" in asked.content) == (asked.agent == "supervisor")
-    assert "ten days" not in str(system.neighbours.asked_for(goal, "supervisor")[-1].content)
+    assert "ten days" not in str(system.fake_services.asked_for(goal, "supervisor")[-1].content)
 
 
 def test_a_run_without_a_result_is_not_recalled(system: System) -> None:

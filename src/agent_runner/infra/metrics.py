@@ -8,16 +8,16 @@ from prometheus_client import CollectorRegistry, Counter, Gauge, Histogram, Proc
 from prometheus_client.core import GaugeMetricFamily
 from prometheus_client.registry import Collector
 
-from agent_runner.agents.crew import MODEL, SEARCH, StepLog
+from agent_runner.agents.agent_toolkit import MODEL_ACTION, SEARCH_ACTION, StepLog
+from agent_runner.errors import UnavailableError
 from agent_runner.runs.run import Reason, Status, Ticket
-from agent_runner.runs.work import HeldRun, Queue
-from agent_runner.unavailable import UnavailableError
+from agent_runner.runs.work_on_runs import HeldRun, Queue
 
 _LOG = logging.getLogger(__name__)
 
 # The same names as the other services' (the umbrella README lists them all).
-_PREFIX = "switchyard_"
-_OWN_PREFIX = f"{_PREFIX}agent_"
+_METRIC_PREFIX = "switchyard_"
+_SERVICE_PREFIX = f"{_METRIC_PREFIX}agent_"
 
 _REQUEST_BUCKETS = (0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60)
 
@@ -36,19 +36,19 @@ class HttpMetrics:
 
     def __init__(self, registry: CollectorRegistry) -> None:
         self._requests = Counter(
-            f"{_PREFIX}http_requests",
+            f"{_METRIC_PREFIX}http_requests",
             "HTTP requests, by route pattern, method and status.",
             ["route", "method", "status"],
             registry=registry,
         )
         self._duration = Histogram(
-            f"{_PREFIX}http_request_duration_seconds",
+            f"{_METRIC_PREFIX}http_request_duration_seconds",
             "HTTP request duration, by route pattern and method.",
             ["route", "method"],
             buckets=_REQUEST_BUCKETS,
             registry=registry,
         )
-        self._inflight = Gauge(f"{_PREFIX}inflight_requests", "HTTP requests being served.", registry=registry)
+        self._inflight = Gauge(f"{_METRIC_PREFIX}inflight_requests", "HTTP requests being served.", registry=registry)
 
     def request_started(self) -> None:
         """Count a request in flight."""
@@ -64,7 +64,7 @@ class HttpMetrics:
 def add_key_age(age_seconds: Callable[[], float], registry: CollectorRegistry) -> None:
     """Report how old the key snapshot is; the gateways' alert on it covers this service too."""
     gauge = Gauge(
-        f"{_PREFIX}policy_snapshot_age_seconds",
+        f"{_METRIC_PREFIX}policy_snapshot_age_seconds",
         "Age of the key snapshot; 0 before the first load.",
         registry=registry,
     )
@@ -96,7 +96,9 @@ class OpenRunMetrics(_ReadWhenAsked):
         except UnavailableError:
             _LOG.warning("open runs not counted", exc_info=True)
             return
-        runs = GaugeMetricFamily(f"{_OWN_PREFIX}open_runs", "Runs that have not ended, by status.", labels=["status"])
+        runs = GaugeMetricFamily(
+            f"{_SERVICE_PREFIX}open_runs", "Runs that have not ended, by status.", labels=["status"]
+        )
         for status in (Status.QUEUED, Status.RUNNING, Status.WAITING_APPROVAL):
             runs.add_metric([status], counts.get(status, 0))
         yield runs
@@ -108,13 +110,13 @@ class CountedQueue:
     def __init__(self, queue: Queue, registry: CollectorRegistry) -> None:
         self._queue = queue
         self._ended = Counter(
-            f"{_OWN_PREFIX}runs_ended",
+            f"{_SERVICE_PREFIX}runs_ended",
             "Runs this worker ended, by result: succeeded, or why it failed.",
             ["result"],
             registry=registry,
         )
         self._waits = Counter(
-            f"{_OWN_PREFIX}runs_handed_back",
+            f"{_SERVICE_PREFIX}runs_handed_back",
             "Runs put back in the queue to wait for a service, or because the worker stopped.",
             registry=registry,
         )
@@ -166,12 +168,12 @@ class CountedSteps:
     def __init__(self, steps: StepLog, registry: CollectorRegistry) -> None:
         self._steps = steps
         self._taken = Counter(
-            f"{_OWN_PREFIX}steps",
+            f"{_SERVICE_PREFIX}steps",
             "Steps the agents began: model calls and searches.",
             ["action"],
             registry=registry,
         )
-        for action in (MODEL, SEARCH):
+        for action in (MODEL_ACTION, SEARCH_ACTION):
             self._taken.labels(action)
 
     def begin_step(self, run: HeldRun, agent: str, action: str) -> int:

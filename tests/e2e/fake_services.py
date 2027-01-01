@@ -58,7 +58,7 @@ class Asked:
     turn: int
 
 
-class Neighbours(ThreadingHTTPServer):
+class FakeServices(ThreadingHTTPServer):
     """All services on one port. The model's name picks how the model behaves."""
 
     daemon_threads = True
@@ -84,7 +84,7 @@ class Neighbours(ThreadingHTTPServer):
 
 
 class _Handler(BaseHTTPRequestHandler):
-    server: Neighbours
+    server: FakeServices
 
     def do_GET(self) -> None:
         if self.path != "/internal/v1/key-snapshot" or not self._from_a_service():
@@ -243,9 +243,9 @@ def _body(asked: Asked, *, corrected: bool) -> str:
 
 
 @contextmanager
-def run_neighbours() -> Iterator[Neighbours]:
+def run_fake_services() -> Iterator[FakeServices]:
     """Serve until the block ends."""
-    server = Neighbours()
+    server = FakeServices()
     thread = Thread(target=server.serve_forever)
     thread.start()
     try:

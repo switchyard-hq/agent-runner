@@ -4,8 +4,8 @@ import json
 from collections.abc import Callable, Sequence
 from typing import Any
 
-from agent_runner.agents.crew import SEARCH, Crew, Finding, Message
-from agent_runner.agents.replies import (
+from agent_runner.agents.agent_toolkit import SEARCH_ACTION, AgentToolkit, Finding, Message
+from agent_runner.agents.model_replies import (
     RejectedReplyError,
     read_plan,
     read_questions,
@@ -30,7 +30,7 @@ still ask for every fact the goal needs.
 Reply with one JSON object and nothing else: {{"questions": ["..."]}}"""
 
 RESEARCHER = f"""\
-You are a researcher. Find the answer to the question with the {SEARCH} tool.
+You are a researcher. Find the answer to the question with the {SEARCH_ACTION} tool.
 {_DATA_RULE}
 If a search finds nothing, try other words, but not more than twice.
 When you have the answer, or cannot find it, reply with the word done."""
@@ -54,7 +54,7 @@ The body is Markdown."""
 _SEARCH_TOOL: Message = {
     "type": "function",
     "function": {
-        "name": SEARCH,
+        "name": SEARCH_ACTION,
         "description": "Answers one question from the company's files, with sources.",
         "parameters": {
             "type": "object",
@@ -67,49 +67,55 @@ _SEARCH_TOOL: Message = {
 _RESEARCHER_TURNS = 5
 
 
-def plan(crew: Crew, goal: str, earlier: Sequence[EarlierRun], most_questions: int) -> list[str]:
+def plan(toolkit: AgentToolkit, goal: str, earlier: Sequence[EarlierRun], most_questions: int) -> list[str]:
     """Return the supervisor's questions for the goal."""
     known = [{"goal": run.goal, "ticket": run.ticket_title, "documents": run.documents} for run in earlier]
     content = {"goal": goal, "earlier_runs": known, "most_questions": most_questions}
-    return crew.ask_until("supervisor", _told(SUPERVISOR, content), lambda raw: read_plan(raw, most_questions))
+    return toolkit.ask_model_until_valid(
+        "supervisor", _message_builder(SUPERVISOR, content), lambda raw: read_plan(raw, most_questions)
+    )
 
 
-def research(crew: Crew, goal: str, question: str) -> list[Finding]:
+def research(toolkit: AgentToolkit, goal: str, question: str) -> list[Finding]:
     """Return what the researcher's searches found; what the researcher itself says is not used."""
-    messages = _told(RESEARCHER, {"goal": goal, "question": question})("")
+    messages = _message_builder(RESEARCHER, {"goal": goal, "question": question})("")
     findings: list[Finding] = []
     for _ in range(_RESEARCHER_TURNS):
-        reply = crew.ask("researcher", messages, [_SEARCH_TOOL])
+        reply = toolkit.ask_model("researcher", messages, [_SEARCH_TOOL])
         if not reply.tool_calls:
             break
         messages.append(reply.message)
         for call in reply.tool_calls:
-            finding, result = _use_tool(crew, call.name, call.arguments)
+            finding, result = _use_tool(toolkit, call.name, call.arguments)
             messages.append({"role": "tool", "tool_call_id": call.id, "content": json.dumps(result)})
             findings += [finding] if finding else []
     return findings
 
 
-def _use_tool(crew: Crew, name: str, arguments: str) -> tuple[Finding | None, dict[str, Any]]:
+def _use_tool(toolkit: AgentToolkit, name: str, arguments: str) -> tuple[Finding | None, dict[str, Any]]:
     """Run a tool call; whatever else the model asks for is refused here, by code."""
-    if name != SEARCH:
-        return None, {"error": f"there is no tool but {SEARCH}"}
+    if name != SEARCH_ACTION:
+        return None, {"error": f"there is no tool but {SEARCH_ACTION}"}
     question = read_search(arguments)
     if question is None:
         return None, {"error": "text is missing"}
-    finding = crew.search("researcher", question)
+    finding = toolkit.search_knowledge("researcher", question)
     return finding, {"found": True, "answer": finding["answer"]} if finding else {"found": False}
 
 
-def review(crew: Crew, goal: str, asked: Sequence[str], findings: Sequence[Finding], most_questions: int) -> list[str]:
+def review(
+    toolkit: AgentToolkit, goal: str, asked: Sequence[str], findings: Sequence[Finding], most_questions: int
+) -> list[str]:
     """Return what the analyst finds missing; nothing if the findings are enough."""
     facts, _ = number_sources(findings)
     content = {"goal": goal, "questions_asked": asked, "findings": facts, "most_questions": most_questions}
-    questions = crew.ask_until("analyst", _told(ANALYST, content), lambda raw: read_questions(raw, most_questions))
+    questions = toolkit.ask_model_until_valid(
+        "analyst", _message_builder(ANALYST, content), lambda raw: read_questions(raw, most_questions)
+    )
     return [question for question in questions if question not in asked]
 
 
-def write(crew: Crew, goal: str, findings: Sequence[Finding]) -> Ticket:
+def write(toolkit: AgentToolkit, goal: str, findings: Sequence[Finding]) -> Ticket:
     """Return the writer's ticket, checked for its sources and for sensitive data."""
     if not findings:
         raise RunFailedError(Reason.NOTHING_FOUND)
@@ -117,12 +123,12 @@ def write(crew: Crew, goal: str, findings: Sequence[Finding]) -> Ticket:
 
     def read(raw: str) -> Ticket:
         ticket = read_ticket(raw, sources)
-        if kinds := crew.kinds_in(f"{ticket.title}\n\n{ticket.body}"):
+        if kinds := toolkit.kinds_in(f"{ticket.title}\n\n{ticket.body}"):
             message = f"Write it again without any {', '.join(kinds)}."
             raise RejectedReplyError(message, Reason.SENSITIVE_RESULT)
         return ticket
 
-    return crew.ask_until("writer", _told(WRITER, {"goal": goal, "findings": facts}), read)
+    return toolkit.ask_model_until_valid("writer", _message_builder(WRITER, {"goal": goal, "findings": facts}), read)
 
 
 def number_sources(findings: Sequence[Finding]) -> tuple[list[dict[str, str]], tuple[Source, ...]]:
@@ -138,7 +144,7 @@ def number_sources(findings: Sequence[Finding]) -> tuple[list[dict[str, str]], t
     return facts, tuple(Source(number, *place) for place, number in numbers.items())
 
 
-def _told(instructions: str, content: dict[str, Any]) -> Callable[[str], list[Message]]:
+def _message_builder(instructions: str, content: dict[str, Any]) -> Callable[[str], list[Message]]:
     """Return what makes an agent's messages, given what was wrong with its last reply, if anything."""
     # As JSON, so that no text in it can pose as anything else.
     data = json.dumps(content, ensure_ascii=False)

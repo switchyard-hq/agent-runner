@@ -13,7 +13,7 @@ from typing import override
 
 _OWN_LOGGER = "agent_runner"
 # What this service's own log lines may add.
-_FIELDS = ("run_id", "pickups", "reason", "decision", "by", "runs")
+_ALLOWED_FIELDS = ("run_id", "pickups", "reason", "decision", "by", "runs")
 
 
 class JsonFormatter(logging.Formatter):
@@ -29,7 +29,7 @@ class JsonFormatter(logging.Formatter):
             "logger": record.name,
             "message": record.getMessage() if own else str(record.msg),
         }
-        entry |= {field: getattr(record, field) for field in _FIELDS if hasattr(record, field)}
+        entry |= {field: getattr(record, field) for field in _ALLOWED_FIELDS if hasattr(record, field)}
         if record.exc_info and record.exc_info[1]:
             error = record.exc_info[1]
             entry["error"] = type(error).__name__

@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from agent_runner.agents.replies import (
+from agent_runner.agents.model_replies import (
     RejectedReplyError,
     read_plan,
     read_questions,

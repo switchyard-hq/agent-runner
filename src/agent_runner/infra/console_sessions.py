@@ -6,7 +6,7 @@ from uuid import UUID
 import httpx
 from pydantic import BaseModel
 
-from agent_runner.unavailable import UnavailableError
+from agent_runner.errors import UnavailableError
 
 
 class Person(BaseModel):

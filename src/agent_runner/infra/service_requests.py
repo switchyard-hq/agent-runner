@@ -5,15 +5,15 @@ from collections.abc import Mapping
 
 import httpx
 
+from agent_runner.errors import UnavailableError
 from agent_runner.runs.run import Reason, RunFailedError
-from agent_runner.unavailable import UnavailableError
 
 _LOG = logging.getLogger(__name__)
 # Refusals that waiting would not change, by their code.
-_FINAL = {"budget_exceeded": Reason.BUDGET_EXCEEDED, "key_not_active": Reason.KEY_NOT_ACTIVE}
+_FINAL_REFUSALS = {"budget_exceeded": Reason.BUDGET_EXCEEDED, "key_not_active": Reason.KEY_NOT_ACTIVE}
 
 
-def send(client: httpx.Client, path: str, body: Mapping[str, object]) -> httpx.Response:
+def post_json(client: httpx.Client, path: str, body: Mapping[str, object]) -> httpx.Response:
     """Post body and return the answer, or raise what its refusal means."""
     try:
         response = client.post(path, json=body)
@@ -21,7 +21,7 @@ def send(client: httpx.Client, path: str, body: Mapping[str, object]) -> httpx.R
         raise UnavailableError from err
     if response.is_success:
         return response
-    if reason := _FINAL.get(_code(response)):
+    if reason := _FINAL_REFUSALS.get(_error_code(response)):
         raise RunFailedError(reason)
     # A 401 is about the service token: ours to fix, not the run's end.
     if response.status_code == httpx.codes.UNAUTHORIZED:
@@ -31,7 +31,7 @@ def send(client: httpx.Client, path: str, body: Mapping[str, object]) -> httpx.R
     raise RunFailedError(Reason.MODEL_REFUSED)
 
 
-def _code(response: httpx.Response) -> str:
+def _error_code(response: httpx.Response) -> str:
     try:
         return str(response.json()["error"]["code"])
     except (ValueError, KeyError, TypeError):

@@ -5,7 +5,7 @@ from uuid import uuid4
 
 import pytest
 from conftest import System
-from neighbours import EXPIRED_KEY, PAY
+from fake_services import EXPIRED_KEY, PAY
 
 
 @pytest.fixture(autouse=True)
@@ -62,7 +62,7 @@ def test_a_cancelled_run_is_never_worked_on(system: System) -> None:
     assert system.call("POST", f"/{run['id']}/cancel").json() == cancelled
     with system.working():
         system.end_of(system.start())
-    assert not system.neighbours.asked_for(run["goal"])
+    assert not system.fake_services.asked_for(run["goal"])
 
 
 @pytest.mark.parametrize(("method", "action"), [("GET", ""), ("POST", "/cancel")])

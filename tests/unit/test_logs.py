@@ -5,7 +5,7 @@ import logging
 
 import pytest
 
-from agent_runner.logs import set_up_logs
+from agent_runner.json_logs import set_up_logs
 
 
 def test_an_error_is_logged_without_its_message(capsys: pytest.CaptureFixture[str]) -> None:

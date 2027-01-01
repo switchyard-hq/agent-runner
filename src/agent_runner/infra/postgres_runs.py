@@ -16,9 +16,9 @@ from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 from yoyo import get_backend, read_migrations
 
-from agent_runner.runs.approve import Approver, NoSuchRunError, NotWaitingError, WaitingTicket
-from agent_runner.runs.history import ListedRun, Wanted
-from agent_runner.runs.manage import NewRun, NotEndedError, TooManyRunsError
+from agent_runner.errors import UnavailableError
+from agent_runner.runs.approve_tickets import Approver, NoSuchRunError, NotWaitingError, WaitingTicket
+from agent_runner.runs.manage_runs import NewRun, NotEndedError, TooManyRunsError
 from agent_runner.runs.run import (
     Approval,
     Decision,
@@ -31,8 +31,8 @@ from agent_runner.runs.run import (
     Step,
     Ticket,
 )
-from agent_runner.runs.work import HeldRun, HoldLostError
-from agent_runner.unavailable import UnavailableError
+from agent_runner.runs.run_history import ListedRun, RunFilter
+from agent_runner.runs.work_on_runs import HeldRun, HoldLostError
 
 type Pool = ConnectionPool[psycopg.Connection[DictRow]]
 
@@ -42,9 +42,9 @@ _LOCK_POLL_SECONDS = 0.2
 # Well within a Prometheus scrape, which would otherwise lose every metric.
 _COUNT_TIMEOUT_SECONDS = 2
 # How many of a team's newest finished runs are compared, so that a long history cannot slow a run down.
-_COMPARED_RUNS = 1000
+_MOST_COMPARED_RUNS = 1000
 # The share of words two goals have in common above which they are alike: more than one in four.
-_ALIKE = 0.25
+_LEAST_SIMILARITY = 0.25
 # LangGraph's tables with rows of a run.
 _CHECKPOINT_TABLES = ("checkpoints", "checkpoint_blobs", "checkpoint_writes")
 
@@ -83,8 +83,8 @@ def _taken(connection: psycopg.Connection[DictRow]) -> bool:
 class PostgresRuns:
     """Every run, for all who use them.
 
-    Implements runs.manage.Runs, runs.history.KeptRuns, runs.approve.WaitingTickets, runs.work.Queue,
-    agents.crew.Memory and agents.crew.StepLog.
+    Implements manage_runs.Runs, run_history.StoredRuns, approve_tickets.WaitingTickets, work_on_runs.Queue,
+    agent_toolkit.Memory and agent_toolkit.StepLog.
     """
 
     def __init__(self, pool: Pool, limits: RunLimits) -> None:
@@ -198,17 +198,19 @@ class PostgresRuns:
             raise NotEndedError
         return False
 
-    def list_of_team(self, team_id: UUID, wanted: Wanted, limit: int) -> Sequence[ListedRun]:
+    def list_of_team(self, team_id: UUID, run_filter: RunFilter, limit: int) -> Sequence[ListedRun]:
         """Return the team's runs, the newest first, without those it deleted."""
-        return self._list(team_id, wanted, limit, with_deleted=False)
+        return self._list(team_id, run_filter, limit, with_deleted=False)
 
     # ---- For approvers ------------------------------------------------------
 
-    def list_of_all(self, team_id: UUID | None, wanted: Wanted, limit: int) -> Sequence[ListedRun]:
+    def list_of_all(self, team_id: UUID | None, run_filter: RunFilter, limit: int) -> Sequence[ListedRun]:
         """Return every team's runs, or one team's, the newest first, with those it deleted."""
-        return self._list(team_id, wanted, limit, with_deleted=True)
+        return self._list(team_id, run_filter, limit, with_deleted=True)
 
-    def _list(self, team_id: UUID | None, wanted: Wanted, limit: int, *, with_deleted: bool) -> Sequence[ListedRun]:
+    def _list(
+        self, team_id: UUID | None, run_filter: RunFilter, limit: int, *, with_deleted: bool
+    ) -> Sequence[ListedRun]:
         with self._transaction() as connection:
             rows = connection.execute(
                 """
@@ -225,8 +227,8 @@ class PostgresRuns:
                 """,
                 {
                     "team_id": team_id,
-                    "status": wanted.status,
-                    "before": wanted.before,
+                    "status": run_filter.status,
+                    "before": run_filter.before,
                     "with_deleted": with_deleted,
                     "limit": limit,
                 },
@@ -421,7 +423,7 @@ class PostgresRuns:
                 WHERE likeness > %(alike)s
                 ORDER BY likeness DESC, earlier.created_at DESC LIMIT %(most)s
                 """,
-                {"id": run.id, "compared": _COMPARED_RUNS, "alike": _ALIKE, "most": most},
+                {"id": run.id, "compared": _MOST_COMPARED_RUNS, "alike": _LEAST_SIMILARITY, "most": most},
             ).fetchall()
         return [_read_earlier(row["goal"], _read_ticket(row["ticket"])) for row in rows]
 

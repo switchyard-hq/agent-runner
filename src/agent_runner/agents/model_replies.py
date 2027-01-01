@@ -6,17 +6,17 @@ from pydantic import BaseModel, ValidationError
 
 from agent_runner.runs.run import Reason, Source, Ticket
 
-_MARKER = re.compile(r"\s?\[(\d+)\]")
+_SOURCE_MARKER = re.compile(r"\s?\[(\d+)\]")
 _LONGEST_TITLE = 200
 # The knowledge base checks texts up to 20,000 characters, title included.
 _LONGEST_BODY = 15_000
 _LONGEST_QUESTION = 2000
 
 # What a model is told about a reply that cannot be used.
-_NOT_JSON = "Reply with the one JSON object asked for and nothing else."
-_NO_QUESTION = "Give at least one question."
-_NO_TICKET = "Give a short title and a body."
-_NO_SOURCE = "Put the number of its source after each statement, like [1]."
+_ASK_FOR_JSON = "Reply with the one JSON object asked for and nothing else."
+_ASK_FOR_QUESTION = "Give at least one question."
+_ASK_FOR_TICKET = "Give a short title and a body."
+_ASK_FOR_SOURCES = "Put the number of its source after each statement, like [1]."
 
 
 class RejectedReplyError(Exception):
@@ -51,7 +51,7 @@ def read_plan(raw: str, most: int) -> list[str]:
     """Return a plan's questions, of which there must be one."""
     if questions := read_questions(raw, most):
         return questions
-    raise RejectedReplyError(_NO_QUESTION)
+    raise RejectedReplyError(_ASK_FOR_QUESTION)
 
 
 def read_search(arguments: str) -> str | None:
@@ -67,19 +67,21 @@ def read_ticket(raw: str, sources: tuple[Source, ...]) -> Ticket:
     draft = _parse(_Draft, raw)
     title, body = " ".join(draft.title.split()), draft.body.strip()
     if not title or not body or len(title) > _LONGEST_TITLE or len(body) > _LONGEST_BODY:
-        raise RejectedReplyError(_NO_TICKET)
+        raise RejectedReplyError(_ASK_FOR_TICKET)
     known = {source.id: source for source in sources}
     # A marker for a source that does not exist would point at nothing.
-    body = _MARKER.sub(lambda marker: marker[0] if int(marker[1]) in known else "", body)
-    used = {int(number) for number in _MARKER.findall(body)}
+    body = _SOURCE_MARKER.sub(lambda marker: marker[0] if int(marker[1]) in known else "", body)
+    used = {int(number) for number in _SOURCE_MARKER.findall(body)}
     if not used:
-        raise RejectedReplyError(_NO_SOURCE)
+        raise RejectedReplyError(_ASK_FOR_SOURCES)
     return Ticket(title, body, tuple(source for source in sources if source.id in used))
 
 
 def renumber(answer: str, numbers: dict[int, int]) -> str:
     """Return answer with its source markers replaced; those without a new number are dropped."""
-    return _MARKER.sub(lambda marker: f" [{numbers[int(marker[1])]}]" if int(marker[1]) in numbers else "", answer)
+    return _SOURCE_MARKER.sub(
+        lambda marker: f" [{numbers[int(marker[1])]}]" if int(marker[1]) in numbers else "", answer
+    )
 
 
 def _cut(question: str) -> str:
@@ -90,7 +92,7 @@ def _parse[T: BaseModel](form: type[T], raw: str) -> T:
     try:
         return form.model_validate_json(_unfenced(raw))
     except ValidationError as err:
-        raise RejectedReplyError(_NOT_JSON) from err
+        raise RejectedReplyError(_ASK_FOR_JSON) from err
 
 
 def _unfenced(raw: str) -> str:

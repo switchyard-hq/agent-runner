@@ -8,7 +8,7 @@ from threading import Event
 
 from agent_runner.bootstrap import run_api, run_worker
 from agent_runner.config import load_config
-from agent_runner.logs import set_up_logs
+from agent_runner.json_logs import set_up_logs
 
 _PROCESSES = {"api": run_api, "worker": run_worker}
 

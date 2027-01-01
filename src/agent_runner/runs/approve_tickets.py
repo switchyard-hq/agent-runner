@@ -11,7 +11,7 @@ from agent_runner.runs.run import Decision, Ticket
 
 _LOG = logging.getLogger(__name__)
 # More would not fit a page anyone reads; the next ones follow once these are decided.
-_SHOWN_AT_ONCE = 100
+_MOST_TICKETS_LISTED = 100
 
 
 class NotWaitingError(Exception):
@@ -62,7 +62,7 @@ class ApproveTickets:
 
     def list_waiting(self) -> Sequence[WaitingTicket]:
         """Return the tickets that wait, the oldest first."""
-        return self._tickets.list_waiting(_SHOWN_AT_ONCE)
+        return self._tickets.list_waiting(_MOST_TICKETS_LISTED)
 
     def decide(self, run_id: UUID, decision: Decision, approver: Approver) -> None:
         """Have the ticket created, or end the run."""

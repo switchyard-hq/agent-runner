@@ -1,6 +1,6 @@
 """How findings are put together for the agents that read them."""
 
-from agent_runner.agents.crew import Citation, Finding
+from agent_runner.agents.agent_toolkit import Citation, Finding
 from agent_runner.agents.roles import number_sources
 
 
