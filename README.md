@@ -25,7 +25,7 @@ One image runs as two processes, `api` and `worker`. Neither keeps local state: 
 | `http/llm-gateway-internal.v1.yaml` | calls, naming the team's key by its ID, so the team's budget, rate limit and usage records apply |
 | `http/knowledge-base-internal.v1.yaml` | calls, to search the files the team may read, and to learn whether a text is sensitive |
 
-The canonical contracts live in the umbrella repo's [`contracts/`](https://github.com/switchyard-hq/switchyard-platform/tree/main/contracts); `resources/contracts/` holds this service's copy, and CI fails if it drifts (`make check-contracts`).
+The canonical contracts live in the switchyard-platform repo's [`contracts/`](https://github.com/switchyard-hq/switchyard-platform/tree/main/contracts); `resources/contracts/` holds this service's copy, and CI fails if it drifts (`make check-contracts`).
 
 ## The agents
 
@@ -243,7 +243,7 @@ make docker    # the image, failing over its size budget
 
 Layout, under `src/agent_runner`: `runs` (what a run is, and the use cases of the api and the worker), `agents` (the four roles, and the [LangGraph](https://github.com/langchain-ai/langgraph) graph that joins them), `infra` (the adapters), `bootstrap.py` (the wiring).
 
-To run the whole system, use the umbrella repo's Docker Compose stack.
+To run the whole system, use the switchyard-platform repo's Docker Compose stack.
 
 ## License
 
