@@ -142,7 +142,7 @@ def _point_at(config: Config, fake_services: str) -> Config:
 @pytest.fixture(scope="session")
 def system() -> Iterator[System]:
     """The api over PostgreSQL and stand-ins for the other services; tests bring the worker."""
-    # The image the umbrella repo's Compose file runs.
+    # The image the switchyard-platform repo's Compose file runs.
     postgres = (
         DockerContainer("postgres:19-alpine")
         .with_env("POSTGRES_PASSWORD", "test")

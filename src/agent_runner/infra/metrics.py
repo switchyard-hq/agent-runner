@@ -15,7 +15,7 @@ from agent_runner.runs.work_on_runs import HeldRun, Queue
 
 _LOG = logging.getLogger(__name__)
 
-# The same names as the other services' (the umbrella README lists them all).
+# The same names as the other services' (switchyard-platform's README lists them all).
 _METRIC_PREFIX = "switchyard_"
 _SERVICE_PREFIX = f"{_METRIC_PREFIX}agent_"
 
