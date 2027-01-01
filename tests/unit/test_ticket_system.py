@@ -7,7 +7,7 @@ import httpx
 import pytest
 
 from agent_runner.infra.ticket_webhook import TicketWebhook
-from agent_runner.runs.manage import ManageRuns, NewRun, NoTicketSystemError
+from agent_runner.runs.manage_runs import ManageRuns, NewRun, NoTicketSystemError
 from agent_runner.runs.run import Requester, Ticket
 
 

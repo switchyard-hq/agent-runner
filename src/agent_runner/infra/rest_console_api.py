@@ -15,16 +15,16 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 
 from agent_runner.infra.console_sessions import Person
-from agent_runner.infra.rest import TicketBody, error_response
-from agent_runner.runs.approve import Approver, ApproveTickets, NoSuchRunError, NotWaitingError
-from agent_runner.runs.history import RunHistory, Wanted
+from agent_runner.infra.rest_api import TicketBody, error_response
+from agent_runner.runs.approve_tickets import Approver, ApproveTickets, NoSuchRunError, NotWaitingError
 from agent_runner.runs.run import Decision, Reason, Status
+from agent_runner.runs.run_history import RunFilter, RunHistory
 
 # Holds the session of a person signed in to the console; team-manager sets it.
 _session_cookie = APIKeyCookie(
     name="switchyard_session", auto_error=False, scheme_name="ConsoleSession", description="set by signing in"
 )
-_MAY_DECIDE = {"approver", "admin"}
+_ROLES_THAT_DECIDE = {"approver", "admin"}
 
 
 class Sessions(Protocol):
@@ -117,7 +117,7 @@ def _check_person(request: Request, session: str | None, sessions: Sessions) -> 
     if person is None:
         raise _RefusedError(401, "unauthorized", "sign in")
     # Members may not even look: goals and tickets come from every team's files.
-    if person.role not in _MAY_DECIDE:
+    if person.role not in _ROLES_THAT_DECIDE:
         raise _RefusedError(403, "forbidden", "only an approver or an admin may do this")
     # The browser sends the cookie by itself, so check that this site sent the request.
     if request.method != "GET" and request.headers.get("Sec-Fetch-Site", "same-origin") not in {"same-origin", "none"}:
@@ -149,7 +149,7 @@ def add_console_routes(app: FastAPI, tickets: ApproveTickets, history: RunHistor
     @routes.get("/approvals", dependencies=[Depends(approver)])
     def list_approvals() -> ApprovalsBody:
         """List the tickets of every team that wait for a decision."""
-        return ApprovalsBody(approvals=[WaitingTicketBody.model_validate(t) for t in tickets.list_waiting()])
+        return ApprovalsBody(approvals=[WaitingTicketBody.model_validate(ticket) for ticket in tickets.list_waiting()])
 
     @routes.post("/approvals/{run_id}", status_code=204)
     def decide(run_id: UUID, request: DecisionRequest, person: Annotated[Approver, Depends(approver)]) -> None:
@@ -160,6 +160,6 @@ def add_console_routes(app: FastAPI, tickets: ApproveTickets, history: RunHistor
     @routes.get("/runs", dependencies=[Depends(approver)])
     def list_runs(team_id: UUID | None = None, status: Status | None = None, before: UUID | None = None) -> HistoryBody:
         """List the runs of every team, or of one."""
-        return HistoryBody.model_validate(history.of_all(team_id, Wanted(status, before)))
+        return HistoryBody.model_validate(history.of_all(team_id, RunFilter(status, before)))
 
     app.include_router(routes)

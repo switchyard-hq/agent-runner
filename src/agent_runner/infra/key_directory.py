@@ -78,5 +78,6 @@ class KeyDirectory:
         snapshot = _Snapshot.model_validate_json(response.content)
         self._read_at = monotonic()
         self._holders = {
-            c.key_hash: _Holder(Requester(c.team.id, c.key_id), c.expires_at) for c in snapshot.credentials
+            credential.key_hash: _Holder(Requester(credential.team.id, credential.key_id), credential.expires_at)
+            for credential in snapshot.credentials
         }

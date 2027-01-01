@@ -4,8 +4,8 @@ import json
 from pathlib import Path
 from unittest.mock import Mock
 
-from agent_runner.infra.rest import create_app
-from agent_runner.infra.rest_console import add_console_routes
+from agent_runner.infra.rest_api import create_app
+from agent_runner.infra.rest_console_api import add_console_routes
 
 app = create_app(Mock(), Mock(), Mock(), "", [])
 add_console_routes(app, Mock(), Mock(), Mock())

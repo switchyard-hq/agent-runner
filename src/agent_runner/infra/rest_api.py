@@ -15,8 +15,8 @@ from prometheus_client import CONTENT_TYPE_LATEST, CollectorRegistry, generate_l
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.exceptions import HTTPException
 
-from agent_runner.runs.history import Page, Wanted
-from agent_runner.runs.manage import (
+from agent_runner.errors import UnavailableError
+from agent_runner.runs.manage_runs import (
     NewRun,
     NotEndedError,
     NoTicketSystemError,
@@ -24,7 +24,7 @@ from agent_runner.runs.manage import (
     TooManyRunsError,
 )
 from agent_runner.runs.run import Decision, Reason, Requester, Run, Status
-from agent_runner.unavailable import UnavailableError
+from agent_runner.runs.run_history import Page, RunFilter
 
 _LOG = logging.getLogger(__name__)
 _RETRY_AFTER_SECONDS = "5"
@@ -53,7 +53,7 @@ class Manager(Protocol):
 class History(Protocol):
     """Lists a team's runs."""
 
-    def of_team(self, team_id: UUID, wanted: Wanted) -> Page:
+    def of_team(self, team_id: UUID, wanted: RunFilter) -> Page:
         """Return a page of them, the newest first."""
         ...
 
@@ -203,14 +203,14 @@ class _NoSuchRunError(Exception):
 _bearer = HTTPBearer(auto_error=False, description="a team's API key")
 
 # "default" also keeps FastAPI from describing a 422, which is never sent.
-_ERRORS: dict[int | str, dict[str, Any]] = {"default": {"model": ErrorBody, "description": "Any error"}}
+_ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {"default": {"model": ErrorBody, "description": "Any error"}}
 
 
 def create_app(
     manager: Manager, history: History, keys: Keys, default_model: str, checks: Sequence[Callable[[], None]]
 ) -> FastAPI:
     """Return the API; checks raise UnavailableError while something it needs is down."""
-    app = FastAPI(title="Switchyard agent runner", version="1", redoc_url=None, responses=_ERRORS)
+    app = FastAPI(title="Switchyard agent runner", version="1", redoc_url=None, responses=_ERROR_RESPONSES)
     _add_error_handlers(app)
     _add_run_error_handlers(app)
     _add_run_routes(app, manager, history, keys, default_model)
@@ -260,7 +260,7 @@ def _add_run_routes(app: FastAPI, manager: Manager, history: History, keys: Keys
         requester: Annotated[Requester, Depends(key_holder)], status: Status | None = None, before: UUID | None = None
     ) -> RunsBody:
         """List the team's runs."""
-        return RunsBody.model_validate(history.of_team(requester.team_id, Wanted(status, before)))
+        return RunsBody.model_validate(history.of_team(requester.team_id, RunFilter(status, before)))
 
     @app.get("/v1/agents/runs/{run_id}")
     def show(run_id: UUID, requester: Annotated[Requester, Depends(key_holder)]) -> RunBody:
@@ -323,7 +323,7 @@ def _add_error_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(RequestValidationError)
     def invalid(_: Request, error: RequestValidationError) -> Response:
-        fields = sorted({".".join(str(part) for part in e["loc"][1:]) or "body" for e in error.errors()})
+        fields = sorted({".".join(str(part) for part in problem["loc"][1:]) or "body" for problem in error.errors()})
         return error_response(400, f"invalid: {', '.join(fields)}", "invalid_request")
 
     @app.exception_handler(_InvalidKeyError)

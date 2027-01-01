@@ -14,9 +14,10 @@ from prometheus_client import start_http_server
 from psycopg.rows import DictRow, dict_row
 from psycopg_pool import ConnectionPool
 
-from agent_runner.agents.crew import Services
-from agent_runner.agents.draft_ticket import Delegation, DraftTicket
+from agent_runner.agents.agent_toolkit import AgentServices
+from agent_runner.agents.draft_ticket import DelegationLimits, DraftTicket
 from agent_runner.config import Config, read_optional_secret, read_secret, read_token
+from agent_runner.errors import UnavailableError
 from agent_runner.infra.console_sessions import ConsoleSessions
 from agent_runner.infra.gateway_model import GatewayModel
 from agent_runner.infra.key_directory import KeyDirectory
@@ -30,14 +31,13 @@ from agent_runner.infra.metrics import (
     new_registry,
 )
 from agent_runner.infra.postgres_runs import Pool, PostgresRuns, RunLimits, migrate
-from agent_runner.infra.rest import add_metrics, create_app
-from agent_runner.infra.rest_console import add_console_routes
+from agent_runner.infra.rest_api import add_metrics, create_app
+from agent_runner.infra.rest_console_api import add_console_routes
 from agent_runner.infra.ticket_webhook import TicketWebhook
-from agent_runner.runs.approve import ApproveTickets
-from agent_runner.runs.history import RunHistory
-from agent_runner.runs.manage import ManageRuns
-from agent_runner.runs.work import Patience, WorkOnRuns
-from agent_runner.unavailable import UnavailableError
+from agent_runner.runs.approve_tickets import ApproveTickets
+from agent_runner.runs.manage_runs import ManageRuns
+from agent_runner.runs.run_history import RunHistory
+from agent_runner.runs.work_on_runs import WorkLimits, WorkOnRuns
 
 _LOG = logging.getLogger(__name__)
 
@@ -157,15 +157,15 @@ def run_worker(config: Config, stop: Event) -> None:
         runs = PostgresRuns(pool, _run_limits(config))
         knowledge = KnowledgeBase(knowledge_base)
         registry = new_registry()
-        services = Services(GatewayModel(gateway), knowledge, knowledge, runs, CountedSteps(runs, registry), stop)
+        services = AgentServices(GatewayModel(gateway), knowledge, knowledge, runs, CountedSteps(runs, registry), stop)
         job = DraftTicket(
-            services, saver, Delegation(config.limits.questions, config.limits.rounds, config.limits.earlier_runs)
+            services, saver, DelegationLimits(config.limits.questions, config.limits.rounds, config.limits.earlier_runs)
         )
-        work = WorkOnRuns(
+        work_on_runs = WorkOnRuns(
             CountedQueue(runs, registry),
             job,
             tickets,
-            Patience(
+            WorkLimits(
                 config.worker.hold_seconds,
                 config.worker.retry_seconds,
                 config.limits.pickups,
@@ -174,26 +174,26 @@ def run_worker(config: Config, stop: Event) -> None:
         )
         metrics, metrics_thread = start_http_server(config.worker.metrics_port, registry=registry)
         _LOG.info("worker started")
-        hands = [
-            Thread(target=_work, args=(work, config.worker.poll_seconds, stop))
+        worker_threads = [
+            Thread(target=_work_until_stopped, args=(work_on_runs, config.worker.poll_seconds, stop))
             for _ in range(config.worker.runs_at_once)
         ]
-        for hand in hands:
-            hand.start()
-        for hand in hands:
-            hand.join()
+        for worker_thread in worker_threads:
+            worker_thread.start()
+        for worker_thread in worker_threads:
+            worker_thread.join()
         metrics.shutdown()
         metrics.server_close()
         metrics_thread.join()
         _LOG.info("worker stopped")
 
 
-def _work(work: WorkOnRuns, poll_seconds: float, stop: Event) -> None:
+def _work_until_stopped(work_on_runs: WorkOnRuns, poll_seconds: float, stop: Event) -> None:
     """Work on one run after another until stop is set."""
     while not stop.is_set():
         busy = False
         try:
-            busy = work.work_on_next()
+            busy = work_on_runs.work_on_next()
         except UnavailableError as error:
             _LOG.warning("queue not reached", exc_info=error)
         except Exception:  # noqa: BLE001 - this thread must outlive any one run, whose hold ends by itself

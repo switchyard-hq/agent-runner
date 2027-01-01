@@ -58,7 +58,7 @@ class Asked:
     turn: int
 
 
-class Neighbours(ThreadingHTTPServer):
+class FakeServices(ThreadingHTTPServer):
     """All services on one port. The model's name picks how the model behaves."""
 
     daemon_threads = True
@@ -80,11 +80,15 @@ class Neighbours(ThreadingHTTPServer):
 
     def asked_for(self, goal: str, agent: str | None = None) -> list[Asked]:
         """Return the model calls made for a goal, so that tests need not clear what others caused."""
-        return [a for a in list(self.asked) if a.content["goal"] == goal and agent in (None, a.agent)]
+        return [
+            request
+            for request in list(self.asked)
+            if request.content["goal"] == goal and agent in (None, request.agent)
+        ]
 
 
 class _Handler(BaseHTTPRequestHandler):
-    server: Neighbours
+    server: FakeServices
 
     def do_GET(self) -> None:
         if self.path != "/internal/v1/key-snapshot" or not self._from_a_service():
@@ -142,9 +146,9 @@ class _Handler(BaseHTTPRequestHandler):
         return self._answer(200, {"answer": answer, "found": True, "citations": [citation]})
 
     def _chat(self, key_id: str, request: dict[str, Any]) -> None:
-        instructions, content = (m["content"] for m in request["messages"][:2])
+        instructions, content = (message["content"] for message in request["messages"][:2])
         agent = re.findall(r"You are (?:the|an?) (\w+)", instructions)[0]
-        turn = sum(m["role"] == "assistant" for m in request["messages"]) + 1
+        turn = sum(message["role"] == "assistant" for message in request["messages"]) + 1
         asked = Asked(key_id, request["model"], agent, instructions, json.loads(content), turn)
         calls_before = len(self.server.asked_for(asked.content["goal"]))
         self.server.asked.append(asked)
@@ -243,9 +247,9 @@ def _body(asked: Asked, *, corrected: bool) -> str:
 
 
 @contextmanager
-def run_neighbours() -> Iterator[Neighbours]:
+def run_fake_services() -> Iterator[FakeServices]:
     """Serve until the block ends."""
-    server = Neighbours()
+    server = FakeServices()
     thread = Thread(target=server.serve_forever)
     thread.start()
     try:

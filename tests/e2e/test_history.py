@@ -6,7 +6,7 @@ from uuid import uuid4
 
 import pytest
 from conftest import System
-from neighbours import PEOPLE
+from fake_services import PEOPLE
 
 
 @pytest.fixture(scope="module", autouse=True)

@@ -17,13 +17,13 @@ import httpx
 import psycopg
 import pytest
 import yaml
-from neighbours import KEYS, SERVICE_TOKEN, TICKET_TOKEN, Neighbours, run_neighbours
+from fake_services import KEYS, SERVICE_TOKEN, TICKET_TOKEN, FakeServices, run_fake_services
 from testcontainers.core.container import DockerContainer
 from testcontainers.core.wait_strategies import LogMessageWaitStrategy
 
 from agent_runner.bootstrap import run_api, run_worker
 from agent_runner.config import Config, load_config
-from agent_runner.logs import set_up_logs
+from agent_runner.json_logs import set_up_logs
 
 PATIENCE_SECONDS = 30
 CHECKPOINT_TABLES = ("checkpoints", "checkpoint_blobs", "checkpoint_writes")
@@ -35,7 +35,7 @@ class System:
 
     config: Config
     http: httpx.Client
-    neighbours: Neighbours
+    fake_services: FakeServices
     logs: io.StringIO
     dsn: str
 
@@ -69,7 +69,7 @@ class System:
 
     def tickets_of(self, run: dict[str, Any]) -> list[dict[str, Any]]:
         """Return what the ticket system got for the run."""
-        return [ticket for key, ticket in list(self.neighbours.tickets) if key == run["id"]]
+        return [ticket for key, ticket in list(self.fake_services.tickets) if key == run["id"]]
 
     def show(self, run: dict[str, Any], *, team: str = "search") -> dict[str, Any]:
         shown: dict[str, Any] = self.call("GET", f"/{run['id']}", team=team).json()
@@ -90,7 +90,10 @@ class System:
 
     def saved_progress(self, run: dict[str, Any]) -> int:
         """Return how many rows are kept to resume the run."""
-        counts = (self.query(f"SELECT count(*) FROM {t} WHERE thread_id = %s", run["id"]) for t in CHECKPOINT_TABLES)  # noqa: S608
+        counts = (
+            self.query(f"SELECT count(*) FROM {table} WHERE thread_id = %s", run["id"])  # noqa: S608 - our own names
+            for table in CHECKPOINT_TABLES
+        )
         return sum(int(rows[0][0]) for rows in counts)
 
     @contextmanager
@@ -129,10 +132,10 @@ class System:
             time.sleep(0.05)  # between two looks
 
 
-def _point_at(config: Config, neighbours: str) -> Config:
+def _point_at(config: Config, fake_services: str) -> Config:
     names = ("team_manager", "llm_gateway", "knowledge_base")
     return config.model_copy(
-        update={name: getattr(config, name).model_copy(update={"url": neighbours}) for name in names}
+        update={name: getattr(config, name).model_copy(update={"url": fake_services}) for name in names}
     )
 
 
@@ -146,27 +149,27 @@ def system() -> Iterator[System]:
         .with_exposed_ports(5432)
         .waiting_for(LogMessageWaitStrategy("ready to accept connections", times=2))
     )
-    with postgres, run_neighbours() as neighbours:
+    with postgres, run_fake_services() as fake_services:
         dsn = (
             f"postgresql://postgres:test@{postgres.get_container_host_ip()}:{postgres.get_exposed_port(5432)}/postgres"
         )
         os.environ |= {
             "DATABASE_URL": dsn,
             "SWITCHYARD_SERVICE_TOKEN": SERVICE_TOKEN,
-            "TICKET_WEBHOOK_URL": f"{neighbours.url}/tickets",
+            "TICKET_WEBHOOK_URL": f"{fake_services.url}/tickets",
             "TICKET_WEBHOOK_TOKEN": TICKET_TOKEN,
             # An environment that would have LangChain report every prompt.
             "LANGSMITH_TRACING": "true",
-            "LANGSMITH_ENDPOINT": neighbours.url,
+            "LANGSMITH_ENDPOINT": fake_services.url,
             "LANGSMITH_API_KEY": "key-for-tests",
         }
-        config = _point_at(load_config(Path("resources/config/configuration-test.yaml")), neighbours.url)
+        config = _point_at(load_config(Path("resources/config/configuration-test.yaml")), fake_services.url)
         logs = io.StringIO()
         with redirect_stdout(logs):
             set_up_logs(config.log.level)
         http = httpx.Client(base_url=f"http://127.0.0.1:{config.server.port}", timeout=PATIENCE_SECONDS)
-        yield from _with_api(System(config, http, neighbours, logs, dsn))
-        assert not neighbours.unexpected
+        yield from _with_api(System(config, http, fake_services, logs, dsn))
+        assert not fake_services.unexpected
 
 
 def _with_api(system: System) -> Iterator[System]:

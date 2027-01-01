@@ -8,7 +8,7 @@ from uuid import UUID
 
 from agent_runner.runs.run import Decision, Reason, Status
 
-_PAGE = 50
+_RUNS_PER_PAGE = 50
 
 
 @dataclass(frozen=True, slots=True)
@@ -33,7 +33,7 @@ class ListedRun:
 
 
 @dataclass(frozen=True, slots=True)
-class Wanted:
+class RunFilter:
     """Which runs to list; before is the last one of the page before."""
 
     status: Status | None = None
@@ -48,14 +48,14 @@ class Page:
     next_before: UUID | None
 
 
-class KeptRuns(Protocol):
+class StoredRuns(Protocol):
     """Lists runs, the newest first."""
 
-    def list_of_team(self, team_id: UUID, wanted: Wanted, limit: int) -> Sequence[ListedRun]:
+    def list_of_team(self, team_id: UUID, run_filter: RunFilter, limit: int) -> Sequence[ListedRun]:
         """Return the team's runs, without those it deleted."""
         ...
 
-    def list_of_all(self, team_id: UUID | None, wanted: Wanted, limit: int) -> Sequence[ListedRun]:
+    def list_of_all(self, team_id: UUID | None, run_filter: RunFilter, limit: int) -> Sequence[ListedRun]:
         """Return every team's runs, or one team's, with those it deleted."""
         ...
 
@@ -63,19 +63,19 @@ class KeptRuns(Protocol):
 class RunHistory:
     """The use cases behind both lists."""
 
-    def __init__(self, runs: KeptRuns) -> None:
+    def __init__(self, runs: StoredRuns) -> None:
         self._runs = runs
 
-    def of_team(self, team_id: UUID, wanted: Wanted) -> Page:
+    def of_team(self, team_id: UUID, run_filter: RunFilter) -> Page:
         """Return a page of the team's own runs."""
-        return _page(self._runs.list_of_team(team_id, wanted, _PAGE + 1))
+        return _page(self._runs.list_of_team(team_id, run_filter, _RUNS_PER_PAGE + 1))
 
-    def of_all(self, team_id: UUID | None, wanted: Wanted) -> Page:
+    def of_all(self, team_id: UUID | None, run_filter: RunFilter) -> Page:
         """Return a page of every team's runs, or of one team's. For approvers only."""
-        return _page(self._runs.list_of_all(team_id, wanted, _PAGE + 1))
+        return _page(self._runs.list_of_all(team_id, run_filter, _RUNS_PER_PAGE + 1))
 
 
 def _page(found: Sequence[ListedRun]) -> Page:
     """Return the page; one run more than fits tells that there is another."""
-    runs = tuple(found[:_PAGE])
-    return Page(runs, runs[-1].id if len(found) > _PAGE else None)
+    runs = tuple(found[:_RUNS_PER_PAGE])
+    return Page(runs, runs[-1].id if len(found) > _RUNS_PER_PAGE else None)

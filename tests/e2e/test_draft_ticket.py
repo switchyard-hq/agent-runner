@@ -5,7 +5,7 @@ from collections.abc import Iterator
 
 import pytest
 from conftest import System
-from neighbours import HOW_LONG, KEY_IDS, PAY, WHICH_BANK, WHO
+from fake_services import HOW_LONG, KEY_IDS, PAY, WHICH_BANK, WHO
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -58,17 +58,17 @@ def test_every_step_is_shown_without_what_was_said(system: System) -> None:
 def test_the_team_pays_for_every_call_by_its_keys_id(system: System) -> None:
     run = system.start(team="ads")
     system.end_of(run, team="ads")
-    assert {asked.key_id for asked in system.neighbours.asked_for(run["goal"])} == {KEY_IDS["ads"]}
-    assert (KEY_IDS["ads"], HOW_LONG) in system.neighbours.searched
+    assert {asked.key_id for asked in system.fake_services.asked_for(run["goal"])} == {KEY_IDS["ads"]}
+    assert (KEY_IDS["ads"], HOW_LONG) in system.fake_services.searched
 
 
 def test_what_the_analyst_misses_is_looked_for_once(system: System) -> None:
     run = system.start("curious")
     ended = system.end_of(run)
     assert [source["document"] for source in ended["ticket"]["sources"]] == ["refunds.md", "refunds.md", "banks.md"]
-    researched = [asked.content["question"] for asked in system.neighbours.asked_for(run["goal"], "researcher")]
+    researched = [asked.content["question"] for asked in system.fake_services.asked_for(run["goal"], "researcher")]
     assert researched[-1] == WHICH_BANK
-    assert len(system.neighbours.asked_for(run["goal"], "analyst")) == 1
+    assert len(system.fake_services.asked_for(run["goal"], "analyst")) == 1
 
 
 @pytest.mark.parametrize(
@@ -97,7 +97,7 @@ def test_a_leaked_salary_is_written_out_and_never_kept(system: System) -> None:
     ended = system.end_of(run)
     assert ended["status"] == "succeeded"
     assert PAY not in json.dumps(ended)
-    writer = system.neighbours.asked_for(run["goal"], "writer")
+    writer = system.fake_services.asked_for(run["goal"], "writer")
     assert [PAY in call.instructions for call in writer] == [False, False]
 
 
@@ -113,7 +113,7 @@ def test_a_busy_gateway_is_waited_for(system: System) -> None:
     ended = system.end_of(run)
     assert ended["status"] == "succeeded"
     # The supervisor's plan was kept while the run waited.
-    assert len(system.neighbours.asked_for(run["goal"], "supervisor")) == 1
+    assert len(system.fake_services.asked_for(run["goal"], "supervisor")) == 1
 
 
 def test_only_the_ticket_outlives_a_run_and_the_log_tells_nothing(system: System) -> None:
