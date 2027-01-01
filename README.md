@@ -1,6 +1,6 @@
 # Switchyard agent runner
 
-**Hand in a goal, get back a drafted ticket with its sources.** The agent runner is the [Switchyard](https://github.com/switchyard-hq/switchyard) service that has a small team of AI agents research a goal in your company's files. A run takes minutes, survives a crash of the machine working on it, and has hard limits on what it may use. If you ask for it, the ticket is then created in your ticket system, once a person has approved it.
+**Hand in a goal, get back a drafted ticket with its sources.** The agent runner is the [Switchyard](https://github.com/switchyard-hq/switchyard-platform) service that has a small team of AI agents research a goal in your company's files. A run takes minutes, survives a crash of the machine working on it, and has hard limits on what it may use. If you ask for it, the ticket is then created in your ticket system, once a person has approved it.
 
 [![Quality checks](https://github.com/switchyard-hq/agent-runner/actions/workflows/quality-checks.yml/badge.svg)](https://github.com/switchyard-hq/agent-runner/actions/workflows/quality-checks.yml)
 [![Quality Gate](https://sonarcloud.io/api/project_badges/measure?project=switchyard-hq_agent-runner&metric=alert_status)](https://sonarcloud.io/summary/new_code?id=switchyard-hq_agent-runner)
@@ -25,7 +25,7 @@ One image runs as two processes, `api` and `worker`. Neither keeps local state: 
 | `http/llm-gateway-internal.v1.yaml` | calls, naming the team's key by its ID, so the team's budget, rate limit and usage records apply |
 | `http/knowledge-base-internal.v1.yaml` | calls, to search the files the team may read, and to learn whether a text is sensitive |
 
-The canonical contracts live in the umbrella repo's [`contracts/`](https://github.com/switchyard-hq/switchyard/tree/main/contracts); `resources/contracts/` holds this service's copy, and CI fails if it drifts (`make check-contracts`).
+The canonical contracts live in the umbrella repo's [`contracts/`](https://github.com/switchyard-hq/switchyard-platform/tree/main/contracts); `resources/contracts/` holds this service's copy, and CI fails if it drifts (`make check-contracts`).
 
 ## The agents
 
