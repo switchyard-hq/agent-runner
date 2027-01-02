@@ -19,7 +19,7 @@ import pytest
 import yaml
 from fake_services import KEYS, SERVICE_TOKEN, TICKET_TOKEN, FakeServices, run_fake_services
 from testcontainers.core.container import DockerContainer
-from testcontainers.core.wait_strategies import LogMessageWaitStrategy
+from testcontainers.core.wait_strategies import ExecWaitStrategy
 
 from agent_runner.bootstrap import run_api, run_worker
 from agent_runner.config import Config, load_config
@@ -147,7 +147,8 @@ def system() -> Iterator[System]:
         DockerContainer("postgres:19-alpine")
         .with_env("POSTGRES_PASSWORD", "test")
         .with_exposed_ports(5432)
-        .waiting_for(LogMessageWaitStrategy("ready to accept connections", times=2))
+        # Over TCP: the server that first sets up the database listens only on a socket.
+        .waiting_for(ExecWaitStrategy(["pg_isready", "-h", "127.0.0.1", "-U", "postgres"]))
     )
     with postgres, run_fake_services() as fake_services:
         dsn = (
