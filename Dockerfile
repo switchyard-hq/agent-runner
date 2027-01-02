@@ -17,8 +17,11 @@ COPY pyproject.toml uv.lock ./
 RUN --mount=type=cache,target=/root/.cache/uv uv sync --locked --no-dev --no-install-project --no-build
 COPY src/ src/
 ENV PYTHONPATH=/app/src
-# Prove that everything loads.
-RUN .venv/bin/python -m compileall -q src && .venv/bin/python -c "import agent_runner.bootstrap"
+# Leave out the compression library's second copy, which CPython never loads.
+# Then prove that everything still loads.
+RUN rm .venv/lib/python3.12/site-packages/zstandard/_cffi.*.so \
+    && .venv/bin/python -m compileall -q src \
+    && .venv/bin/python -c "import zstandard, agent_runner.bootstrap; zstandard.compress(b'ready?')"
 
 # ---- run: non-root, without pip ----------------------------------------------
 FROM python:${PYTHON_VERSION}-slim AS run

@@ -6,9 +6,9 @@ UV    ?= uv
 
 # ---- Settings: override on the command line --------------------------------
 
-# The image's name, and the most it may weigh, in MB.
+# The image's name, and the most it may weigh to download, in MB.
 IMAGE        ?= agent-runner
-IMAGE_MAX_MB ?= 350
+IMAGE_MAX_MB ?= 80
 # The canonical contracts this service's copies must match.
 CONTRACTS_URL ?= https://raw.githubusercontent.com/switchyard-hq/switchyard-platform/main/contracts
 CONTRACTS      = http/team-manager-internal.v1.yaml http/llm-gateway-internal.v1.yaml \
@@ -52,8 +52,8 @@ check-contracts: ## Check resources/contracts matches the canonical contracts in
 
 docker: ## Build the image; fail if it is over IMAGE_MAX_MB.
 	docker build -t $(IMAGE) .
-	@size=$$(docker image inspect $(IMAGE) --format '{{.Size}}'); \
-	echo "image $(IMAGE): $$((size / 1000000)) MB (budget $(IMAGE_MAX_MB) MB)"; \
+	@size=$$(docker save $(IMAGE) | gzip -c | wc -c); \
+	echo "image $(IMAGE): $$((size / 1000000)) MB to download (budget $(IMAGE_MAX_MB) MB)"; \
 	test $$size -le $$(($(IMAGE_MAX_MB) * 1000000))
 
 # ---- Tests ------------------------------------------------------------------
