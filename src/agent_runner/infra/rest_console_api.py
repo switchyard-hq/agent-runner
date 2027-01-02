@@ -55,7 +55,7 @@ class ApprovalsBody(BaseModel):
 
 
 class RecordedRunBody(BaseModel):
-    """A run of any team, and who decided about its ticket; goal is null once its team has deleted it."""
+    """A run of any team, and who decided about its ticket; goal is null once the run is deleted."""
 
     model_config = ConfigDict(from_attributes=True)
 

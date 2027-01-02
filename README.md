@@ -52,7 +52,7 @@ A team's finished runs are its memory. When a new goal is like earlier ones, the
 - **It is no source.** Files change and are deleted, so what was found before is not passed on; every fact is searched for again.
 - **Only what succeeded is remembered:** not runs that failed, were cancelled or whose ticket was rejected.
 - **It is checked again** for sensitive data before a model sees it, as that check gets better over time.
-- **Deleting a run makes the team's later runs forget it.**
+- **Deleting a run makes the team's later runs forget it,** whether the team does it or it is older than 90 days.
 
 Two goals are alike if they share more than a quarter of their words, in any form of the word ("refunds", "refunded"). It does not know that two different words mean the same, and it knows the word forms of English only.
 
@@ -108,6 +108,7 @@ The ticket holds text from company files and leaves Switchyard here: point it on
 | Remembers | The supervisor is told of the team's similar runs, without what they found | `test_a_run_is_told_of_the_teams_similar_ones`, `test_what_was_found_before_is_no_source` |
 | Keeps memories apart | A team never recalls another team's runs | `test_a_team_never_recalls_another_teams_runs` |
 | Forgets | A deleted run's text is gone and recalled no more; who approved its ticket stays on record | `test_a_deleted_run_is_forgotten`, `test_deleting_a_run_removes_its_text_and_keeps_the_decision` |
+| Deletes old runs | 90 days after a run ended its text is deleted; who approved its ticket stays on record | `test_a_run_older_than_the_limit_is_deleted_and_its_decision_kept` |
 | Can be cancelled | No further step is taken | `test_a_run_cancelled_in_work_stops_and_leaves_nothing` |
 
 ### Six scenarios
@@ -170,13 +171,13 @@ curl http://localhost:8080/v1/agents/runs/<id> -H "Authorization: Bearer $TEAM_K
 
 ## What is kept
 
-- **Until the team deletes the run:** the goal and the ticket. Both have passed the knowledge base's check for sensitive data.
+- **For 90 days after the run ended, or until the team deletes it:** the goal and the ticket. Workers delete older ones by themselves; `database.keep_runs_days` sets the days. Both have passed the knowledge base's check for sensitive data.
 - **For good:** each step's agent, kind, tokens and time, but nothing that was said.
 - **For good, too:** who decided about a ticket (ID and email), what and when.
 - **Until the ticket is drafted, or the run ends:** what the agents found so far, in LangGraph's checkpoint tables. It comes from the knowledge base, which has removed sensitive data. It is then deleted, whichever way the run ends.
 - **Never:** the team's key (only its ID), prompts, and model replies in the log. Reporting to LangSmith is off, whatever the environment says.
 
-The check for sensitive data is not perfect; the knowledge base's README says what it finds. Runs are not deleted by age.
+The check for sensitive data is not perfect; the knowledge base's README says what it finds.
 
 ## Limits
 
@@ -191,6 +192,7 @@ Set in the configuration file, for every team alike:
 | `limits.open_runs_per_team` | 10 | runs of a team that have not ended, those waiting for a person included |
 | `limits.earlier_runs` | 3 | similar earlier runs the supervisor is told of; 0 turns memory off |
 | `tickets.approval_seconds` | 259,200 (three days) | how long a ticket waits for a decision |
+| `database.keep_runs_days` | 90 | how long the goal and the ticket are kept after a run ended |
 
 A search has the knowledge base ask a model too. The team pays for that call and it counts as a step, but its tokens are not in `tokens_used`.
 

@@ -25,6 +25,8 @@ database:
   # PostgreSQL: runs, their steps, and what is needed to resume them.
   dsn_env: DATABASE_URL
   max_connections: 10
+  # The goal and ticket of a run that ended longer ago than this are deleted.
+  keep_runs_days: 90
 team_manager:
   # Which key belongs to which team.
   url: ""

@@ -905,7 +905,7 @@
           "ticket_url"
         ],
         "title": "RecordedRunBody",
-        "description": "A run of any team, and who decided about its ticket; goal is null once its team has deleted it."
+        "description": "A run of any team, and who decided about its ticket; goal is null once the run is deleted."
       },
       "RunBody": {
         "properties": {

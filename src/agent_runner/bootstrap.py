@@ -170,6 +170,7 @@ def run_worker(config: Config, stop: Event) -> None:
                 config.worker.retry_seconds,
                 config.limits.pickups,
                 config.tickets.approval_seconds,
+                config.database.keep_runs_days,
             ),
         )
         metrics, metrics_thread = start_http_server(config.worker.metrics_port, registry=registry)
