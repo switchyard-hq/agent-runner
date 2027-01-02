@@ -237,7 +237,7 @@ Python 3.12, [uv](https://docs.astral.sh/uv/) and Docker (for the e2e tests and 
 make all       # install, lint, types, unit tests: everything a PR needs without Docker
 make test-e2e  # both processes over PostgreSQL, with stand-ins for the other services
 make test-all  # both suites side by side
-make cover     # unit and e2e coverage merged; fails under 80%
+make cover     # unit and e2e coverage merged; fails under 90%
 make docker    # the image, failing over its size budget
 ```
 
