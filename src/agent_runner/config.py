@@ -47,10 +47,11 @@ class InternalApi(_Settings):
 
 
 class Database(_Settings):
-    """Where runs are kept."""
+    """Where runs are kept, and for how long once they have ended."""
 
     dsn_env: str
     max_connections: Annotated[int, Field(gt=1)]
+    keep_runs_days: Count
 
 
 class TeamManager(_Settings):

@@ -45,6 +45,8 @@ _COUNT_TIMEOUT_SECONDS = 2
 _MOST_COMPARED_RUNS = 1000
 # The share of words two goals have in common above which they are alike: more than one in four.
 _LEAST_SIMILARITY = 0.25
+# Removes a run's text; what it used and who decided about its ticket stays.
+_DELETE_TEXT = "UPDATE runs SET deleted_at = now(), goal = '', ticket = NULL, idempotency_key = NULL "
 # LangGraph's tables with rows of a run.
 _CHECKPOINT_TABLES = ("checkpoints", "checkpoint_blobs", "checkpoint_writes")
 
@@ -186,10 +188,7 @@ class PostgresRuns:
         """Remove the text of the team's run; False if it has none such, NotEndedError while it is open."""
         with self._transaction() as connection:
             deleted = connection.execute(
-                """
-                UPDATE runs SET deleted_at = now(), goal = '', ticket = NULL, idempotency_key = NULL
-                WHERE id = %s AND team_id = %s AND deleted_at IS NULL AND ended_at IS NOT NULL
-                """,
+                _DELETE_TEXT + "WHERE id = %s AND team_id = %s AND deleted_at IS NULL AND ended_at IS NOT NULL",
                 (run_id, team_id),
             )
         if deleted.rowcount:
@@ -199,13 +198,13 @@ class PostgresRuns:
         return False
 
     def list_of_team(self, team_id: UUID, run_filter: RunFilter, limit: int) -> Sequence[ListedRun]:
-        """Return the team's runs, the newest first, without those it deleted."""
+        """Return the team's runs, the newest first, without deleted ones."""
         return self._list(team_id, run_filter, limit, with_deleted=False)
 
     # ---- For approvers ------------------------------------------------------
 
     def list_of_all(self, team_id: UUID | None, run_filter: RunFilter, limit: int) -> Sequence[ListedRun]:
-        """Return every team's runs, or one team's, the newest first, with those it deleted."""
+        """Return every team's runs, or one team's, the newest first, with deleted ones."""
         return self._list(team_id, run_filter, limit, with_deleted=True)
 
     def _list(
@@ -345,6 +344,14 @@ class PostgresRuns:
                 UPDATE runs SET status = 'failed', reason = 'approval_expired', ended_at = now()
                 WHERE status = 'waiting_approval' AND decide_by <= now()
                 """
+            ).rowcount
+
+    def delete_old(self, keep_days: int) -> int:
+        """Remove the text of runs that ended longer ago than this; return how many."""
+        with self._transaction() as connection:
+            return connection.execute(
+                _DELETE_TEXT + "WHERE deleted_at IS NULL AND ended_at < now() - make_interval(days => %s)",
+                (keep_days,),
             ).rowcount
 
     def fail(self, run: HeldRun, reason: Reason) -> None:

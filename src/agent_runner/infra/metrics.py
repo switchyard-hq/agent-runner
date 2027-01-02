@@ -147,6 +147,10 @@ class CountedQueue:
         self._ended.labels(Reason.APPROVAL_EXPIRED).inc(expired)
         return expired
 
+    def delete_old(self, keep_days: int) -> int:
+        """Remove the text of runs that ended longer ago than this; return how many."""
+        return self._queue.delete_old(keep_days)
+
     def fail(self, run: HeldRun, reason: Reason) -> None:
         """End the run without one."""
         self._queue.fail(run, reason)

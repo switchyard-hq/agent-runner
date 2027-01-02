@@ -13,7 +13,7 @@ _RUNS_PER_PAGE = 50
 
 @dataclass(frozen=True, slots=True)
 class ListedRun:
-    """A run as a list shows it, without its ticket's text; goal is None once its team has deleted it."""
+    """A run as a list shows it, without its ticket's text; goal is None once the run is deleted."""
 
     id: UUID
     team_id: UUID
@@ -52,11 +52,11 @@ class StoredRuns(Protocol):
     """Lists runs, the newest first."""
 
     def list_of_team(self, team_id: UUID, run_filter: RunFilter, limit: int) -> Sequence[ListedRun]:
-        """Return the team's runs, without those it deleted."""
+        """Return the team's runs, without deleted ones."""
         ...
 
     def list_of_all(self, team_id: UUID | None, run_filter: RunFilter, limit: int) -> Sequence[ListedRun]:
-        """Return every team's runs, or one team's, with those it deleted."""
+        """Return every team's runs, or one team's, with deleted ones."""
         ...
 
 

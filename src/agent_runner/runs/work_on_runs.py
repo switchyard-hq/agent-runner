@@ -62,6 +62,10 @@ class Queue(Protocol):
         """End the runs nobody decided about in time; return how many."""
         ...
 
+    def delete_old(self, keep_days: int) -> int:
+        """Remove the text of runs that ended longer ago than this; return how many."""
+        ...
+
     def fail(self, run: HeldRun, reason: Reason) -> None:
         """End the run without one."""
         ...
@@ -99,6 +103,7 @@ class WorkLimits:
     retry_seconds: float
     pickups: int
     approval_seconds: float
+    keep_days: int
 
 
 class WorkOnRuns:
@@ -114,6 +119,8 @@ class WorkOnRuns:
         """Work on one run until it ends or has to wait; False if there was none."""
         if expired := self._queue.expire_approvals():
             _LOG.info("approvals expired", extra={"runs": expired})
+        if deleted := self._queue.delete_old(self._limits.keep_days):
+            _LOG.info("old runs deleted", extra={"runs": deleted})
         run = self._queue.claim(self._limits.hold_seconds)
         if run is None:
             return False

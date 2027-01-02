@@ -104,6 +104,18 @@ def test_deleting_a_run_removes_its_text_and_keeps_the_decision(system: System) 
     assert system.query("SELECT goal, ticket FROM runs WHERE id = %s", run["id"]) == [("", None)]
 
 
+def test_a_run_older_than_the_limit_is_deleted_and_its_decision_kept(system: System) -> None:
+    old, recent = system.waiting(), system.waiting()
+    keep_days = system.config.database.keep_runs_days
+    for run, age_days in ((old, keep_days + 1), (recent, keep_days - 1)):
+        system.decide(run, "approve")
+        system.end_of(run)
+        system.change("UPDATE runs SET ended_at = now() - make_interval(days => %s) WHERE id = %s", age_days, run["id"])
+    system.eventually(lambda: system.call("GET", f"/{old['id']}").status_code == 404, "the old run's deletion")
+    assert system.query("SELECT goal, ticket, decision FROM runs WHERE id = %s", old["id"]) == [("", None, "approved")]
+    assert system.show(recent)["goal"] == recent["goal"]
+
+
 def test_a_deleted_runs_idempotency_key_can_be_used_again(system: System) -> None:
     again = {"Idempotency-Key": str(uuid4())}
     body = {"goal": "Find out why refunds are slow", "model": "steady"}
